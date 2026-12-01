@@ -1648,6 +1648,7 @@ document.getElementById("combine-btn").addEventListener("click", async () => {
     }
 
     state.combinedBlobText = await res.text();
+    state.overlapSeconds = parseInt(res.headers.get("X-Overlap-Seconds") || "0", 10) || 0;
     let devices = [];
     try { devices = JSON.parse(res.headers.get("X-Source-Devices") || "[]"); } catch (e) { /* none */ }
     fillDeviceList(devices);
@@ -1661,9 +1662,22 @@ document.getElementById("combine-btn").addEventListener("click", async () => {
 // Review before upload
 // ---------------------------------------------------------------------------
 
+// Combined recordings that cover the same moment (more than a minute):
+// probably two recordings of the same ride, a case for merging instead.
+function renderOverlapWarning() {
+  const el = document.getElementById("review-overlap");
+  const s = state.overlapSeconds || 0;
+  el.classList.toggle("hidden", s <= 60);
+  if (s > 60) {
+    el.textContent = `⚠️ Some of these recordings overlap in time (${fmtShiftLength(Math.round(s / 60) * 60)}). ` +
+      `Two recordings of the same ride? Use "Merge 2 recordings of the same ride" instead.`;
+  }
+}
+
 function openReviewScreen(selectedActivities) {
   closeHomeMap();
   renderDataKeep();
+  renderOverlapWarning();
   closeReviewMap(); // fresh combine result — any previous preview is stale
 
   // Default name: names concatenated in chronological order, joined by
@@ -2636,6 +2650,7 @@ document.getElementById("merge-apply-btn").addEventListener("click", async () =>
       return;
     }
     state.combinedBlobText = await res.text();
+    state.overlapSeconds = 0;
     let devices = [];
     try { devices = JSON.parse(res.headers.get("X-Source-Devices") || "[]"); } catch (e) { /* none */ }
     fillDeviceList(devices);

@@ -203,6 +203,8 @@ h2 { font-size: 1.1rem; margin: 20px 0 10px; }
   font-size: 1.2rem;
 }
 
+.review-warn { margin: 0 0 14px; padding: 10px 12px; border-radius: 10px; background: #fff4ed; border: 1px solid var(--accent); font-size: 0.9rem; line-height: 1.4; }
+
 /* Data to keep (review screen) */
 .data-keep {
   display: grid;

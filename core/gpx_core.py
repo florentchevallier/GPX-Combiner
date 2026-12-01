@@ -66,6 +66,29 @@ def extract_first_trkseg(content):
     return m.group(0) if m else None
 
 
+def segment_span(seg):
+    """(start, end) of a <trkseg> block: the times of its first and last
+    points, as UTC datetimes (None where they can't be read)."""
+    times = TIME_RE.findall(seg)
+    if not times:
+        return None, None
+    return parse_gpx_time(times[0]), parse_gpx_time(times[-1])
+
+
+def segments_overlap_seconds(segments):
+    """How many seconds of these <trkseg> blocks overlap in time — 0 for
+    recordings that follow each other. More than a little means two
+    recordings of the same moment, which combining can't make right
+    (merging two recordings of the same ride is for that)."""
+    spans = sorted(s for s in (segment_span(seg) for seg in segments) if s[0] and s[1])
+    total, reach = 0, None
+    for start, end in spans:
+        if reach is not None and start < reach:
+            total += (min(end, reach) - start).total_seconds()
+        reach = end if reach is None or end > reach else reach
+    return int(total)
+
+
 def extract_all_trksegs(content):
     """Every <trkseg>...</trkseg> block (tags included), in file order —
     a file can have several (pauses, trimmed parts, a combined file)."""
@@ -164,12 +187,16 @@ def strip_extension_fields(content, include):
 def combine_gpx_files(files, include=None, also_avoid=()):
     """
     Combine GPX files chronologically into one, the same way the desktop
-    app does: the first (oldest) file is the base, and every <trkseg> block
-    of every other file, in order, is inserted right after the base's LAST
-    </trkseg> — so the result is one <trk> with several <trkseg> children
-    (valid GPX 1.1). All segments count: a file can have several (pauses,
-    trimmed parts, an earlier combined file), and taking only the first one
-    silently lost the rest.
+    app does: the first (oldest) file is the base, and the <trkseg> blocks
+    of ALL the files take the place of the base's own, sorted by the time of
+    their first point — so the result is one <trk> with several <trkseg>
+    children (valid GPX 1.1), in chronological order. All segments count: a
+    file can have several (pauses, trimmed parts, an earlier combined file
+    downloaded from here — Strava's own files have only one), and they may
+    interleave with another file's (a combined morning + evening file, plus
+    the midday ride). A segment with no time keeps its place after the one
+    before it. Overlapping segments are kept as they are: see
+    segments_overlap_seconds.
 
     files: list of {"path": str, "content": str}, already sorted
            chronologically by the caller (see extract_sort_key).
@@ -193,22 +220,29 @@ def combine_gpx_files(files, include=None, also_avoid=()):
         include = {k: True for k in EXTENSION_FIELDS}
 
     base_content = strip_extension_fields(files[0]["content"], include)
-    marker = "</trkseg>"
-    idx = base_content.rfind(marker)
-    if idx == -1:
+    first = TRKSEG_RE.search(base_content)
+    if first is None:
         raise ValueError(f"Base file has no </trkseg>: {files[0]['path']}")
-    insert_pos = idx + len(marker)
+    insert_pos = first.start()
+    base_rest = base_content[:insert_pos] + TRKSEG_RE.sub("", base_content[insert_pos:])
 
-    extra_segments = []
+    segments = extract_all_trksegs(base_content)
     skipped = []
     for f in files[1:]:
         segs = extract_all_trksegs(f["content"])
         if not segs:
             skipped.append(f["path"])
             continue
-        extra_segments.extend(strip_extension_fields(seg, include) for seg in segs)
+        segments.extend(strip_extension_fields(seg, include) for seg in segs)
 
-    combined = base_content[:insert_pos] + "\n" + "\n".join(extra_segments) + base_content[insert_pos:]
+    keyed, last = [], None
+    for i, seg in enumerate(segments):
+        start = segment_span(seg)[0]
+        last = start if start is not None else last
+        keyed.append((last.timestamp() if last else float("-inf"), i, seg))
+    ordered = [seg for _, _, seg in sorted(keyed)]
+
+    combined = base_rest[:insert_pos] + "\n".join(ordered) + base_rest[insert_pos:]
     combined = shift_to_free_start(combined, [f["content"] for f in files] + list(also_avoid))
     return combined, skipped
 

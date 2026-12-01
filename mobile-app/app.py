@@ -58,6 +58,8 @@ from core.merge_core import (
 )
 from core.gpx_core import (
     combine_gpx_files,
+    extract_all_trksegs,
+    segments_overlap_seconds,
     prepare_single_gpx,
     gpx_creator,
     extract_sort_key,
@@ -75,7 +77,7 @@ OAUTH_REDIRECT_URI = f"{APP_BASE_URL}/oauth/callback"
 # a discreet build counter in the footer, incremented by one on every file
 # handed over, so it's obvious at a glance whether the phone is actually
 # running the latest deploy or an older cached one.
-BUILD_ID = "58"
+BUILD_ID = "59"
 
 app = Flask(__name__)
 app.secret_key = os.environ["FLASK_SECRET_KEY"]
@@ -596,6 +598,10 @@ def combine():
         mimetype="application/gpx+xml",
     )
     response.headers["X-Source-Devices"] = json.dumps(devices)
+    if len(files) > 1:
+        # Recordings of the same moment: the phone suggests merging instead.
+        response.headers["X-Overlap-Seconds"] = str(
+            segments_overlap_seconds(extract_all_trksegs(combined_text)))
     if skipped:
         # Files with no usable <trkseg>, silently dropped by
         # combine_gpx_files — let the frontend know anyway.
