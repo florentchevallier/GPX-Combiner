@@ -797,7 +797,7 @@ function applyDataToKeep(gpxText) {
 // Local GPX file import — with a Strava session, the files are added in a
 // "Local GPX files" section of their own and can be combined with the
 // Strava activities. In guest mode (no Strava at all) they are the whole
-// list, replaced on each import.
+// list. Either way, each import adds to what is already there.
 // ---------------------------------------------------------------------------
 
 // Reads the file name and start date out of a GPX file, the same way the
@@ -905,9 +905,8 @@ async function loadLocalFiles(files) {
 
 async function readLocalFiles(files, progress) {
   clearHomeError();
-  // With a Strava session, a file already in the list isn't added twice.
-  const alreadyThere = new Set(
-    state.guestMode ? [] : state.activities.filter(a => a._isLocal).map(a => a._localKey));
+  // A file already in the list isn't added twice.
+  const alreadyThere = new Set(state.activities.filter(a => a._isLocal).map(a => a._localKey));
   const parsed = [];
   for (const [i, file] of files.entries()) {
     progress(i + 1);
@@ -951,11 +950,9 @@ async function readLocalFiles(files, progress) {
   }
   if (parsed.length === 0) return;
 
-  if (state.guestMode) {
-    state.activities = parsed;
-  } else {
-    state.activities.push(...parsed);
-  }
+  // Added to the list, with or without Strava: files can be loaded (or
+  // dropped) one after the other.
+  state.activities.push(...parsed);
   sortActivitiesNewestFirst();
   renderActivityList();
   rememberDevicesOfList();
