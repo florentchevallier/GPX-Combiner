@@ -31,6 +31,7 @@
         <div class="page-header-text">
           <h1>GPX Combiner <span class="accent">mobile</span></h1>
         </div>
+        <button class="help-btn icon-btn" type="button" title="Help" aria-label="Help">?</button>
       </div>
       <p class="intro">
         Fix, trim and combine your GPS activities directly from your phone.
@@ -64,28 +65,18 @@
         </div>
         <a id="logout-link" class="btn btn-small" href="/logout">Log out</a>
         <a id="connect-strava-link" class="btn btn-small hidden" href="/login">Connect with Strava</a>
+        <button class="help-btn icon-btn" type="button" title="Help" aria-label="Help">?</button>
       </div>
 
       <div class="page-intro">
         <div id="user-label"></div>
         <button id="disconnect-btn" class="link-btn" type="button">Disconnect from Strava</button>
         <div class="intro-row">
-          <label class="pro-toggle">
-            <input type="checkbox" id="pro-mode-toggle">
-            Pro mode (choose which data to keep: HR, cadence, power, temperature)
-          </label>
           <button id="day-btn" class="icon-btn" type="button" title="Load the activities of a day"
                   aria-label="Load the activities of a day">📅</button>
           <input type="date" id="day-input" class="day-input" tabindex="-1" aria-hidden="true">
         </div>
         <p id="day-notice" class="hint hidden"></p>
-      </div>
-
-      <div id="pro-mode-panel" class="pro-panel hidden">
-        <label><input type="checkbox" id="include-hr" checked> Heart rate 💗</label>
-        <label><input type="checkbox" id="include-cadence" checked> Cadence 🦵</label>
-        <label><input type="checkbox" id="include-power" checked> Power ⚡</label>
-        <label><input type="checkbox" id="include-temp" checked> Temperature 🌡️</label>
       </div>
 
       <h2 id="activity-list-heading">Recent activities</h2>
@@ -128,6 +119,7 @@
         <div class="page-header-text">
           <h1>GPX Combiner <span class="accent">mobile</span></h1>
         </div>
+        <button class="help-btn icon-btn" type="button" title="Help" aria-label="Help">?</button>
       </div>
 
       <div class="page-intro">
@@ -166,6 +158,7 @@
         <div class="page-header-text">
           <h1>GPX Combiner <span class="accent">mobile</span></h1>
         </div>
+        <button class="help-btn icon-btn" type="button" title="Help" aria-label="Help">?</button>
       </div>
 
       <div class="page-intro">
@@ -220,6 +213,7 @@
         <div class="page-header-text">
           <h1>GPX Combiner <span class="accent">mobile</span></h1>
         </div>
+        <button class="help-btn icon-btn" type="button" title="Help" aria-label="Help">?</button>
       </div>
 
       <div class="page-intro">
@@ -254,6 +248,11 @@
       <label class="field-label" for="activity-type">Sport</label>
       <select id="activity-type" class="text-input"></select>
 
+      <div id="data-keep-block" class="hidden">
+        <span class="field-label">Data to keep</span>
+        <div id="data-keep" class="data-keep"></div>
+      </div>
+
       <p id="review-error" class="error hidden"></p>
       <p id="review-status" class="hint hidden"></p>
 
@@ -269,10 +268,69 @@
 
   </main>
 
+
+  <!-- ===================== Help (a window over the app) ===================== -->
+  <div id="help-overlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="help-title">
+    <div class="modal">
+      <div class="modal-head">
+        <h2 id="help-title">Help</h2>
+        <button id="help-close" class="modal-close" type="button" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <p>GPX Combiner fixes, trims and combines your rides, right from your phone.</p>
+
+        <h3>What it does</h3>
+        <ul class="help-list">
+          <li>🔗 <strong>Combine</strong> — up to 10 Strava activities and GPX/FIT files into one activity, in chronological order.</li>
+          <li>✂️ <strong>Trim</strong> — with ✂️ on any item: cut out pauses, the drive home or a whole segment. The original is never changed.</li>
+          <li>🧩 <strong>Merge</strong> — two recordings of the same ride (e.g. watch + bike computer) into one: you choose whose GPS track to keep (A) and where each data (heart rate, cadence, power, temperature) comes from.</li>
+        </ul>
+
+        <h3>When do you need it?</h3>
+        <ul class="help-list">
+          <li>Your recording got split in two (pause, crash, battery) → combine it back into one ride.</li>
+          <li>You forgot to stop recording → trim the end.</li>
+          <li>Your watch died, or you started it late → merge, and complete it with your other device's recording or a friend's file.</li>
+          <li>Your main device doesn't record temperature, cadence or power → merge, and take it from your second device.</li>
+          <li>You want the GPX of a Strava activity on your phone, or to send a GPX/FIT file from your phone to Strava.</li>
+          <li>Your file is too big for Strava → it's compressed automatically.</li>
+          <li>You want Strava to show which device recorded the ride → pick it in "Recorded with".</li>
+        </ul>
+
+        <h3>Good to know</h3>
+        <details><summary>Hatched parts in a merge</summary>
+          <p>A device left on while standing still (before the start, after the finish). By default they don't complete A.</p></details>
+        <details><summary>"B's times look 1 h ahead of A's"</summary>
+          <p>A file whose clock is off by a time zone (e.g. rebuilt by another tool). One tap shifts it; "Shift B's times" does it by hand.</p></details>
+        <details><summary>My device's name isn't shown on Strava</summary>
+          <p>Strava shows only some names from a file (e.g. Wahoo ELEMNT BOLT, not every Garmin). Choose "Unknown" to show none.</p></details>
+        <details><summary>Same start time as the original?</summary>
+          <p>Strava refuses an activity starting at the very same second as another one: GPX Combiner moves the start by a second for you.</p></details>
+        <details><summary>What happens to my original activities?</summary>
+          <p>Your original Strava activities are never deleted by GPX Combiner but duplicated: after sending, links let you delete them yourself on Strava if you want.</p></details>
+        <details><summary>Data to keep</summary>
+          <p>On the last screen, untick what you don't want to send or save (heart rate, power…).</p></details>
+        <details><summary>Without a Strava account</summary>
+          <p>"Continue without Strava" combines, trims, merges and downloads local GPX/FIT files.</p></details>
+        <details><summary>Disconnect from Strava</summary>
+          <p>This app can only have 10 Strava accounts connected at a time. Disconnecting when you're done frees your place for someone else — log in again any time.</p></details>
+        <details><summary>Privacy</summary>
+          <p>Your files go through the server only to be combined or merged; nothing is kept afterwards.</p></details>
+        <details><summary>Lots of files, very big ones, or offline?</summary>
+          <p>The <a href="https://github.com/florentchevallier/GPX-Combiner" target="_blank" rel="noopener">desktop app</a> runs on your computer.</p></details>
+
+        <h3>Settings</h3>
+        <label class="help-setting"><input type="checkbox" id="pro-mode-toggle"> Load up to 20 recent Strava activities (instead of 10)</label>
+
+        <p class="hint help-more">Everything in detail: <a href="https://github.com/florentchevallier/GPX-Combiner#readme" target="_blank" rel="noopener">GPX Combiner on GitHub</a>.</p>
+      </div>
+    </div>
+  </div>
+
   <footer class="app-footer">
-    Hitting a limitation here?
+    Lots of files, very big ones, or offline?
     <a href="https://github.com/florentchevallier/GPX-Combiner" target="_blank" rel="noopener">The desktop app</a>
-    does it all.
+    runs on your computer.
     <div class="build-tag">
       By <a href="mailto:florent.chevallier@gmail.com">Florent Chevallier</a>
       · <a href="https://ko-fi.com/florentchevallier" target="_blank" rel="noopener">buy me a coffee</a>

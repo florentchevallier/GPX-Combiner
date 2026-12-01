@@ -710,8 +710,9 @@ function escapeHtml(s) {
 // Pro mode
 // ---------------------------------------------------------------------------
 
+// Now in the help window's settings: "Load up to 20 recent Strava
+// activities". Choosing which data to keep moved to the review screen.
 document.getElementById("pro-mode-toggle").addEventListener("change", (e) => {
-  document.getElementById("pro-mode-panel").classList.toggle("hidden", !e.target.checked);
   // Turning pro mode on raises the activities cap (10 -> 20) — if the
   // normal cap was already hit, "Load 5 more" needs to reappear so the two
   // extra pages are actually reachable.
@@ -722,15 +723,65 @@ document.getElementById("pro-mode-toggle").addEventListener("change", (e) => {
   }
 });
 
-function getIncludeSettings() {
-  const proMode = document.getElementById("pro-mode-toggle").checked;
-  if (!proMode) return null; // null => combine_gpx_files keeps everything by default
-  return {
-    hr: document.getElementById("include-hr").checked,
-    cadence: document.getElementById("include-cadence").checked,
-    power: document.getElementById("include-power").checked,
-    temp: document.getElementById("include-temp").checked,
-  };
+// ---------------------------------------------------------------------------
+// Help: a window over the app (❔ at the top right of every screen)
+// ---------------------------------------------------------------------------
+
+function openHelp() {
+  document.getElementById("help-overlay").classList.remove("hidden");
+  document.body.classList.add("modal-open");
+}
+
+function closeHelp() {
+  document.getElementById("help-overlay").classList.add("hidden");
+  document.body.classList.remove("modal-open");
+}
+
+document.querySelectorAll(".help-btn").forEach(b => b.addEventListener("click", openHelp));
+document.getElementById("help-close").addEventListener("click", closeHelp);
+document.getElementById("help-overlay").addEventListener("click", (e) => {
+  if (e.target.id === "help-overlay") closeHelp();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") closeHelp();
+});
+
+// ---------------------------------------------------------------------------
+// Data to keep (review screen): one box per data the file actually has,
+// all ticked; an unticked one is removed from what is sent or saved.
+// ---------------------------------------------------------------------------
+
+const DATA_KEEP = [
+  ["hr", "💗 Heart rate", /<gpxtpx:hr>/i, /<gpxtpx:hr>[\s\S]*?<\/gpxtpx:hr>/gi],
+  ["cadence", "🦵 Cadence", /<gpxtpx:cad>/i, /<gpxtpx:cad>[\s\S]*?<\/gpxtpx:cad>/gi],
+  ["power", "⚡ Power", /<(?:power|gpxpx:PowerInWatts)>/i,
+   /<power>[\s\S]*?<\/power>|<gpxpx:PowerInWatts>[\s\S]*?<\/gpxpx:PowerInWatts>/gi],
+  ["temp", "🌡️ Temperature", /<gpxtpx:atemp>/i, /<gpxtpx:atemp>[\s\S]*?<\/gpxtpx:atemp>/gi],
+];
+
+function renderDataKeep() {
+  const box = document.getElementById("data-keep");
+  box.innerHTML = "";
+  const text = state.combinedBlobText || "";
+  const present = DATA_KEEP.filter(([, , detect]) => detect.test(text));
+  for (const [key, label] of present) {
+    const l = document.createElement("label");
+    l.innerHTML = `<input type="checkbox" data-key="${key}" checked> ${label}`;
+    box.appendChild(l);
+  }
+  document.getElementById("data-keep-block").classList.toggle("hidden", present.length === 0);
+}
+
+function applyDataToKeep(gpxText) {
+  let out = gpxText;
+  for (const [key, , , strip] of DATA_KEEP) {
+    const box = document.querySelector(`#data-keep input[data-key="${key}"]`);
+    if (box && !box.checked) out = out.replace(strip, "");
+  }
+  if (out === gpxText) return gpxText;
+  return out
+    .replace(/<gpxtpx:TrackPointExtension>\s*<\/gpxtpx:TrackPointExtension>/gi, "")
+    .replace(/<extensions>\s*<\/extensions>/gi, "");
 }
 
 // ---------------------------------------------------------------------------
@@ -1588,7 +1639,7 @@ document.getElementById("combine-btn").addEventListener("click", async () => {
     // its own list, the server puts everything in chronological order.
     // A trimmed item carries the part to keep (see the trim screen); the
     // track data cached for that screen stays on the phone.
-    const res = await postSelection("/combine", selected, { include: getIncludeSettings() });
+    const res = await postSelection("/combine", selected, {});
 
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
@@ -1612,6 +1663,7 @@ document.getElementById("combine-btn").addEventListener("click", async () => {
 
 function openReviewScreen(selectedActivities) {
   closeHomeMap();
+  renderDataKeep();
   closeReviewMap(); // fresh combine result — any previous preview is stale
 
   // Default name: names concatenated in chronological order, joined by
@@ -1915,7 +1967,8 @@ function applyMetadataSignatureToGpx(gpxText, description) {
 function buildFinalGpx() {
   const name = document.getElementById("activity-name").value.trim() || "Combined activity";
   const sport = document.getElementById("activity-type").value;
-  let gpxText = applySelectedSportToGpx(state.combinedBlobText, sport);
+  let gpxText = applyDataToKeep(state.combinedBlobText);
+  gpxText = applySelectedSportToGpx(gpxText, sport);
   gpxText = applyNameToGpx(gpxText, name);
   gpxText = applyCreatorToGpx(gpxText, chosenCreator());
   gpxText = applyMetadataSignatureToGpx(gpxText, "Created with GPX Combiner");
