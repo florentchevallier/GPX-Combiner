@@ -66,6 +66,12 @@ def extract_first_trkseg(content):
     return m.group(0) if m else None
 
 
+def extract_all_trksegs(content):
+    """Every <trkseg>...</trkseg> block (tags included), in file order —
+    a file can have several (pauses, trimmed parts, a combined file)."""
+    return TRKSEG_RE.findall(content)
+
+
 def shift_first_trkpt_time(content, delta_seconds=-1):
     """Nudges the time of the track's very first point by delta_seconds.
     Strava's duplicate-activity detection matches an upload against
@@ -158,9 +164,12 @@ def strip_extension_fields(content, include):
 def combine_gpx_files(files, include=None, also_avoid=()):
     """
     Combine GPX files chronologically into one, the same way the desktop
-    app does: the first (oldest) file is the base, and every other file's
-    <trkseg> block is inserted right after the base's own </trkseg> — so the
-    result is one <trk> with several <trkseg> children (valid GPX 1.1).
+    app does: the first (oldest) file is the base, and every <trkseg> block
+    of every other file, in order, is inserted right after the base's LAST
+    </trkseg> — so the result is one <trk> with several <trkseg> children
+    (valid GPX 1.1). All segments count: a file can have several (pauses,
+    trimmed parts, an earlier combined file), and taking only the first one
+    silently lost the rest.
 
     files: list of {"path": str, "content": str}, already sorted
            chronologically by the caller (see extract_sort_key).
@@ -185,7 +194,7 @@ def combine_gpx_files(files, include=None, also_avoid=()):
 
     base_content = strip_extension_fields(files[0]["content"], include)
     marker = "</trkseg>"
-    idx = base_content.find(marker)
+    idx = base_content.rfind(marker)
     if idx == -1:
         raise ValueError(f"Base file has no </trkseg>: {files[0]['path']}")
     insert_pos = idx + len(marker)
@@ -193,11 +202,11 @@ def combine_gpx_files(files, include=None, also_avoid=()):
     extra_segments = []
     skipped = []
     for f in files[1:]:
-        seg = extract_first_trkseg(f["content"])
-        if seg is None:
+        segs = extract_all_trksegs(f["content"])
+        if not segs:
             skipped.append(f["path"])
             continue
-        extra_segments.append(strip_extension_fields(seg, include))
+        extra_segments.extend(strip_extension_fields(seg, include) for seg in segs)
 
     combined = base_content[:insert_pos] + "\n" + "\n".join(extra_segments) + base_content[insert_pos:]
     combined = shift_to_free_start(combined, [f["content"] for f in files] + list(also_avoid))
