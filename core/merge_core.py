@@ -225,11 +225,40 @@ def fit_to_points(data, known_devices=()):
     return [by_t[t] for t in sorted(by_t)], device, gpx_type
 
 
+def fill_missing_positions(points):
+    """Gives a position to the records a device made without a GPS fix
+    (tunnel, underpass, start before the first fix): a GPX point must have
+    one, and without it their data (heart rate, temperature...) would be
+    lost. Between two fixes, the position is interpolated in time, as
+    Strava does for its own streams; before the first fix or after the
+    last one, that fix is repeated (usually the rider standing still).
+    Changes the points in place."""
+    fixes = [i for i, p in enumerate(points) if p["lat"] is not None and p["lon"] is not None]
+    if not fixes:
+        return points
+    for i in range(fixes[0]):
+        points[i]["lat"], points[i]["lon"] = points[fixes[0]]["lat"], points[fixes[0]]["lon"]
+    for i in range(fixes[-1] + 1, len(points)):
+        points[i]["lat"], points[i]["lon"] = points[fixes[-1]]["lat"], points[fixes[-1]]["lon"]
+    for a, b in zip(fixes, fixes[1:]):
+        if b - a < 2:
+            continue
+        pa, pb = points[a], points[b]
+        span = pb["t"] - pa["t"]
+        for i in range(a + 1, b):
+            f = (points[i]["t"] - pa["t"]) / span
+            points[i]["lat"] = round(pa["lat"] + f * (pb["lat"] - pa["lat"]), 7)
+            points[i]["lon"] = round(pa["lon"] + f * (pb["lon"] - pa["lon"]), 7)
+    return points
+
+
 def fit_to_gpx(data, name="Activity", known_devices=()):
-    """A FIT activity file as a GPX text, its device kept as creator."""
+    """A FIT activity file as a GPX text, its device kept as creator.
+    Records without a GPS fix keep their data (fill_missing_positions)."""
     points, device, gpx_type = fit_to_points(data, known_devices)
     if not any(p["lat"] is not None for p in points):
         raise ValueError("No GPS positions in this FIT file")
+    fill_missing_positions(points)
     return points_to_gpx(points, name=name, gpx_type=gpx_type, creator=device)
 
 
