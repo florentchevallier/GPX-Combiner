@@ -1779,10 +1779,14 @@ function savedDevices() {
   }
 }
 
-// "StravaGPX" is what Strava writes in its own GPX exports, whatever the
-// device: offered when a source says so, but not remembered as a device.
+// Software, not devices: "StravaGPX" is what Strava writes in its own GPX
+// exports, whatever the device; "Sauce for Strava™" (browser extension)
+// in the files it rebuilds from an activity. Offered when a source says
+// so, but not remembered as one of the user's devices.
+const SOFTWARE_CREATORS = ["StravaGPX", "Sauce for Strava™"];
+
 function rememberDevice(name) {
-  if (!name || name === "StravaGPX") return;
+  if (!name || SOFTWARE_CREATORS.includes(name)) return;
   try {
     const list = [name, ...savedDevices().filter(d => d !== name)].slice(0, 20);
     localStorage.setItem(SAVED_DEVICES_KEY, JSON.stringify(list));
@@ -2353,9 +2357,11 @@ function renderMerge() {
     li.innerHTML = `<span class="dev-icon">${deviceIcon(m.devices[i])}</span>` +
       `<span class="src-text"><strong>${escapeHtml(m.devices[i] || "Unknown device")}</strong>` +
       `<span class="src-meta">🏷️ ${escapeHtml(m.names[i] || "")}</span>` +
-      `<span class="src-meta">⏱️ ${clockOf(s.start)} → ${clockOf(s.end)}</span></span>`;
+      `<span class="src-meta">⏱️ ${clockOf(s.start)} → ${clockOf(s.end)}` +
+      (m.shift.seconds && m.shift.source === i ? ` (times shifted ${fmtShift(m.shift.seconds)})` : "") + `</span></span>`;
     sources.appendChild(li);
   });
+  renderMergeShift(m);
 
   const [t0, t1] = mergeSpan();
   document.getElementById("merge-axis").innerHTML = [t0, (t0 + t1) / 2, t1]
@@ -2430,6 +2436,74 @@ function renderMerge() {
   }
 }
 
+// Clocks that don't match (a file written in local time as if it were
+// UTC): one file's times can be shifted by whole quarters of an hour.
+// The shift stays with that file (m.shift.source) whichever role it has;
+// m.offset is what the server found, as a shift of the second recording.
+function shiftTarget(m) {
+  return m.shift.seconds ? m.shift.source : 1 - m.base;
+}
+
+function roleName(m, i) {
+  return i === m.base ? "A" : "B";
+}
+
+function mergeShiftBody(m) {
+  return m.shift.seconds ? { source: m.shift.source, seconds: m.shift.seconds } : null;
+}
+
+function fmtShift(s) {
+  const a = Math.abs(s);
+  return `${s < 0 ? "−" : "+"}${Math.floor(a / 3600)}:${String(Math.round((a % 3600) / 60)).padStart(2, "0")}`;
+}
+
+function fmtShiftLength(s) {
+  const a = Math.abs(s), h = Math.floor(a / 3600), min = Math.round((a % 3600) / 60);
+  return [h ? `${h} h` : "", min ? `${min} min` : ""].filter(Boolean).join(" ");
+}
+
+function renderMergeShift(m) {
+  const box = document.getElementById("merge-shift");
+  box.innerHTML = "";
+  const b = 1 - m.base;
+  // the shift applied, seen as a shift of the second recording
+  const applied = m.shift.source === 1 ? m.shift.seconds : -m.shift.seconds;
+  if (m.offset && applied !== m.offset) {
+    const suggestB = b === 1 ? m.offset : -m.offset;
+    const warn = document.createElement("div");
+    warn.className = "merge-shift-warn";
+    warn.textContent = `⚠️ B's times look ${fmtShiftLength(suggestB)} ${suggestB < 0 ? "ahead of" : "behind"} A's (time zone?)`;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn btn-small";
+    btn.textContent = `Shift B by ${fmtShift(suggestB)}`;
+    btn.addEventListener("click", () => {
+      m.shift = { source: b, seconds: suggestB };
+      refreshMergePreview();
+    });
+    warn.appendChild(btn);
+    box.appendChild(warn);
+  }
+  const target = shiftTarget(m);
+  const line = document.createElement("label");
+  line.className = "merge-shift-line";
+  line.textContent = `Shift ${roleName(m, target)}'s times `;
+  const select = document.createElement("select");
+  for (let v = -14 * 3600; v <= 14 * 3600; v += 900) {
+    const o = document.createElement("option");
+    o.value = v;
+    o.textContent = v ? fmtShift(v) : "No shift";
+    select.appendChild(o);
+  }
+  select.value = String(m.shift.seconds);
+  select.addEventListener("change", () => {
+    m.shift = { source: target, seconds: parseInt(select.value, 10) };
+    refreshMergePreview();
+  });
+  line.appendChild(select);
+  box.appendChild(line);
+}
+
 async function refreshMergePreview() {
   const m = state.merge;
   showMergeError("");
@@ -2437,7 +2511,7 @@ async function refreshMergePreview() {
     const res = await fetch("/merge/preview", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token: m.token, rules: mergeRules(m),
+      body: JSON.stringify({ token: m.token, rules: mergeRules(m), shift: mergeShiftBody(m),
                              ignore_stationary: document.getElementById("merge-ignore-stationary").checked }),
     });
     const data = await res.json().catch(() => ({}));
@@ -2470,7 +2544,8 @@ document.getElementById("merge-btn").addEventListener("click", async () => {
     // Base by default: the one chosen last time for these two devices,
     // otherwise the one that started first.
     state.merge = { token: data.token, devices: data.devices, names: data.names,
-                    preview: data.preview, selected, base: 0, complete: true, data: {}, graphOpen: new Set() };
+                    preview: data.preview, selected, base: 0, complete: true, data: {}, graphOpen: new Set(),
+                    offset: data.preview.time_offset || 0, shift: { source: 1, seconds: 0 } };
     loadMergeSettings(state.merge);
     document.getElementById("merge-ignore-stationary").checked = true;
     showMergeError("");
@@ -2499,7 +2574,7 @@ document.getElementById("merge-apply-btn").addEventListener("click", async () =>
     const res = await fetch("/merge/build", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token: m.token, rules: mergeRules(m),
+      body: JSON.stringify({ token: m.token, rules: mergeRules(m), shift: mergeShiftBody(m),
                              ignore_stationary: document.getElementById("merge-ignore-stationary").checked }),
     });
     if (!res.ok) {

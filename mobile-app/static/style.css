@@ -464,6 +464,10 @@ h2 { font-size: 1.1rem; margin: 20px 0 10px; }
 .merge-bar .hatch { background: repeating-linear-gradient(45deg, rgba(255,255,255,0.85) 0 3px, transparent 3px 6px); }
 .merge-line .share { flex: 0 0 34px; font-size: 0.75rem; color: var(--muted); text-align: right; }
 .merge-option { display: block; margin: 14px 0 6px; font-size: 0.9rem; }
+.merge-shift { margin: 0 0 12px; }
+.merge-shift-warn { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 8px; padding: 10px 12px; border-radius: 10px; background: #fff4ed; border: 1px solid var(--accent); font-size: 0.9rem; }
+.merge-shift-line { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 0.85rem; }
+.merge-shift-line select { width: auto; font-size: 0.85rem; padding: 4px 8px; }
 .merge-sources .dev-icon { flex: 0 0 26px; font-size: 1.2rem; line-height: 1.3; text-align: center; }
 .dev-unknown { color: var(--error); font-weight: 700; }
 .merge-base-pick { display: flex; gap: 8px; margin: 2px 0 4px; }

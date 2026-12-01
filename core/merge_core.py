@@ -442,12 +442,71 @@ def merge_points(sources, rules):
     return out, used
 
 
-def merge(contents, rules=None, ignore_stationary=True, also_avoid=()):
+# ----------------------------------------------------------------------------
+# Clocks that don't match: a file written in local time as if it were UTC
+# (e.g. rebuilt by a browser extension from a start time typed by hand) is
+# off by a whole time zone. Time zones are all multiples of 15 minutes.
+# ----------------------------------------------------------------------------
+
+TIME_SHIFT_STEP = 15 * 60
+TIME_SHIFT_MAX = 14 * 3600
+OFFSET_SAMPLES = 600          # points of the first recording compared
+OFFSET_MIN_MATCHES = 30       # common seconds needed to judge an offset
+OFFSET_GOOD_M = 50            # median gap of two tracks of the same ride
+OFFSET_BAD_M = 150            # ...and of two clocks that don't match
+
+
+def shift_points(points, seconds):
+    """A copy of the points with their times moved by `seconds`."""
+    return [{**p, "t": p["t"] + seconds} for p in points] if seconds else points
+
+
+def detect_time_offset(pts0, pts1):
+    """The shift (seconds, a multiple of 15 min) to add to the second
+    recording's times so that both tracks are at the same place at the same
+    time — 0 if they already are, or if no shift clearly does better (too
+    little in common, different routes...). Compares the positions at the
+    seconds both have, for every shift from -14 h to +14 h."""
+    fix = lambda p: p["lat"] is not None and p["lon"] is not None
+    a = [p for p in pts0 if fix(p)]
+    b = {p["t"]: p for p in pts1 if fix(p)}
+    if not a or not b:
+        return 0
+    step = max(1, len(a) // OFFSET_SAMPLES)
+    sample = a[::step]
+
+    def median_gap(shift):
+        gaps = []
+        for p in sample:
+            t = p["t"] - shift
+            q = b.get(t) or b.get(t - 1) or b.get(t + 1)
+            if q is not None:
+                gaps.append(haversine_meters(p["lat"], p["lon"], q["lat"], q["lon"]))
+        return statistics.median(gaps) if len(gaps) >= OFFSET_MIN_MATCHES else None
+
+    scores = {s: median_gap(s) for s in range(-TIME_SHIFT_MAX, TIME_SHIFT_MAX + 1, TIME_SHIFT_STEP)}
+    found = {s: g for s, g in scores.items() if g is not None}
+    if not found:
+        return 0
+    best = min(found, key=lambda s: (found[s], abs(s)))
+    at_zero = scores.get(0)
+    if best == 0 or found[best] > OFFSET_GOOD_M:
+        return 0
+    if at_zero is not None and (at_zero <= OFFSET_BAD_M or at_zero <= 4 * found[best]):
+        return 0
+    return best
+
+
+def merge(contents, rules=None, ignore_stationary=True, also_avoid=(), shift=None, detect=False):
     """Merges two recordings (GPX texts) of the same ride.
 
     rules: {"gps": {"rule": "only"|"priority", "source": 0|1},
             "hr"/"cad"/"power"/"temp": {"rule": "follow_gps"|"only"|
             "priority"|"remove", "source": 0|1}} — defaults: default_rules().
+    shift: {"source": 0|1, "seconds": n} moves that recording's times
+    (clocks that don't match); the other one keeps its own.
+    detect: also look for such a mismatch (preview["time_offset"]: the
+    seconds to add to the second recording's times, 0 if none found).
     Returns (gpx_text, preview): the merged GPX (name, type and creator of
     the GPS source; start moved back to a second no source started on), and
     preview data for the review screen (see merge_preview)."""
@@ -456,6 +515,10 @@ def merge(contents, rules=None, ignore_stationary=True, also_avoid=()):
     pts = [gpx_points(c) for c in contents]
     if not all(any(p["lat"] is not None for p in ps) for ps in pts):
         raise ValueError("Both recordings need GPS positions")
+    offset = detect_time_offset(pts[0], pts[1]) if detect else None
+    if shift and shift.get("seconds"):
+        i = shift["source"]
+        pts[i] = shift_points(pts[i], int(shift["seconds"]))
     sources = [Source(ps, ignore_stationary) for ps in pts]
     rules = {**default_rules(sources), **(rules or {})}
     merged, used = merge_points(sources, rules)
@@ -471,7 +534,10 @@ def merge(contents, rules=None, ignore_stationary=True, also_avoid=()):
         creator=gpx_creator(base),
     )
     gpx = shift_to_free_start(gpx, list(contents) + list(also_avoid))
-    return gpx, merge_preview(sources, rules, merged, used)
+    preview = merge_preview(sources, rules, merged, used)
+    if offset is not None:
+        preview["time_offset"] = offset
+    return gpx, preview
 
 
 MAP_POINTS = 1500  # at most, per line sent for the map

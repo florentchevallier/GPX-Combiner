@@ -53,7 +53,9 @@ from core.strava_client import (
     StravaAPIError,
     build_gpx_from_activity,
 )
-from core.merge_core import fit_to_gpx, merge as merge_recordings, DATA_FIELDS
+from core.merge_core import (
+    fit_to_gpx, merge as merge_recordings, DATA_FIELDS, TIME_SHIFT_STEP, TIME_SHIFT_MAX,
+)
 from core.gpx_core import (
     combine_gpx_files,
     prepare_single_gpx,
@@ -73,7 +75,7 @@ OAUTH_REDIRECT_URI = f"{APP_BASE_URL}/oauth/callback"
 # a discreet build counter in the footer, incremented by one on every file
 # handed over, so it's obvious at a glance whether the phone is actually
 # running the latest deploy or an older cached one.
-BUILD_ID = "52"
+BUILD_ID = "54"
 
 app = Flask(__name__)
 app.secret_key = os.environ["FLASK_SECRET_KEY"]
@@ -705,13 +707,26 @@ def merge_prepare():
     items.sort(key=lambda f: parse_gpx_time(extract_sort_key(f["content"], "")) or far_future)
     contents = [f["content"] for f in items]
     try:
-        _, preview = merge_recordings(contents)
+        _, preview = merge_recordings(contents, detect=True)
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     token = _merge_cache_put({"contents": contents, "originals": originals,
                               "athlete_id": session.get("athlete_id")})
     return jsonify({"token": token, "devices": [gpx_creator(c) for c in contents],
                     "names": [f["name"] for f in items], "preview": preview})
+
+
+def _merge_shift(shift):
+    """The time shift asked by the phone for one recording whose clock is
+    off ({"source", "seconds"}: whole quarters of an hour, 14 h at most).
+    It corrects that file, whichever role it has: as the GPS base, the
+    result gets its corrected times."""
+    if not shift:
+        return None
+    seconds = int(shift.get("seconds") or 0)
+    if seconds % TIME_SHIFT_STEP or abs(seconds) > TIME_SHIFT_MAX:
+        raise ValueError("bad shift")
+    return {"source": 1 if shift.get("source") == 1 else 0, "seconds": seconds} if seconds else None
 
 
 def _merge_from_request():
@@ -721,9 +736,10 @@ def _merge_from_request():
         return None, None, (jsonify({"error": "This merge has expired. Go back to the list and start it again."}), 410)
     rules = {k: v for k, v in (body.get("rules") or {}).items() if k in ("gps",) + DATA_FIELDS}
     try:
+        shift = _merge_shift(body.get("shift"))
         gpx, preview = merge_recordings(entry["contents"], rules,
                                         ignore_stationary=body.get("ignore_stationary", True),
-                                        also_avoid=entry["originals"])
+                                        also_avoid=entry["originals"], shift=shift)
     except (ValueError, KeyError, TypeError, IndexError):
         return None, None, (jsonify({"error": "These merge settings couldn't be applied."}), 400)
     return gpx, preview, entry
