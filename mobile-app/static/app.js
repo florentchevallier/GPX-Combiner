@@ -51,6 +51,16 @@ const PAGE_SIZE = 5;
 // meta tag is correct — a rendering-only quirk of that specific navigation
 // path. One reload always fixes it. Guarded with sessionStorage so it only
 // ever fires once per session, never in a loop.
+// Back from Strava's authorization screen without allowing access.
+(function authDeniedNotice() {
+  const params = new URLSearchParams(location.search);
+  if (params.get("auth") !== "denied") return;
+  const el = document.getElementById("splash-notice");
+  el.textContent = "Strava access was not granted. You can try again, or continue without Strava.";
+  el.classList.remove("hidden");
+  history.replaceState(null, "", location.pathname);
+})();
+
 (function forcePostLoginReload() {
   const params = new URLSearchParams(location.search);
   if (params.get("just_logged_in") !== "1") return;
@@ -509,7 +519,6 @@ function updateCombineButtonState() {
   combineBtn.textContent = combineButtonLabel(selected);
   // Merging takes exactly 2 recordings of one ride.
   document.getElementById("merge-btn").disabled = selected.length !== 2;
-  document.getElementById("merge-hint").classList.toggle("hidden", selected.length === 2);
 }
 
 function showHomeError(msg) {
@@ -842,14 +851,66 @@ document.getElementById("load-local-btn").addEventListener("click", () => {
 document.getElementById("local-file-input").addEventListener("change", async (e) => {
   const files = Array.from(e.target.files || []);
   e.target.value = ""; // allow re-selecting the same file(s) later
-  if (files.length === 0) return;
+  await loadLocalFiles(files);
+});
 
+// Files dropped anywhere on the list screen (from the Finder, on a
+// computer) are loaded like with "Load GPX / FIT".
+function homeVisible() {
+  return !document.getElementById("view-home").classList.contains("hidden");
+}
+
+function dragHasFiles(e) {
+  return e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files");
+}
+
+document.addEventListener("dragover", (e) => {
+  if (!dragHasFiles(e) || !homeVisible()) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = "copy";
+  document.body.classList.add("drag-over");
+});
+
+document.addEventListener("dragleave", (e) => {
+  if (e.relatedTarget === null) document.body.classList.remove("drag-over");
+});
+
+document.addEventListener("drop", async (e) => {
+  document.body.classList.remove("drag-over");
+  if (!dragHasFiles(e) || !homeVisible()) return;
+  e.preventDefault();
+  const files = Array.from(e.dataTransfer.files || []).filter(f => /\.(gpx|fit)$/i.test(f.name));
+  if (files.length === 0) {
+    showHomeError("Only GPX and FIT files can be loaded.");
+    return;
+  }
+  await loadLocalFiles(files);
+});
+
+// Reads local GPX/FIT files into the list. Big files take a while (FIT
+// files are converted by the server): the button says so meanwhile.
+async function loadLocalFiles(files) {
+  if (files.length === 0) return;
+  const btn = document.getElementById("load-local-btn");
+  btn.disabled = true;
+  try {
+    await readLocalFiles(files, (i) => {
+      btn.textContent = files.length > 1 ? `Reading your files… (${i}/${files.length})` : "Reading your file…";
+    });
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Load GPX / FIT";
+  }
+}
+
+async function readLocalFiles(files, progress) {
   clearHomeError();
   // With a Strava session, a file already in the list isn't added twice.
   const alreadyThere = new Set(
     state.guestMode ? [] : state.activities.filter(a => a._isLocal).map(a => a._localKey));
   const parsed = [];
-  for (const file of files) {
+  for (const [i, file] of files.entries()) {
+    progress(i + 1);
     let text;
     if (/\.fit$/i.test(file.name)) {
       // FIT files are converted to GPX by the server, then handled as any
@@ -899,7 +960,7 @@ document.getElementById("local-file-input").addEventListener("change", async (e)
   renderActivityList();
   rememberDevicesOfList();
   closeHomeMap(); // selection just changed — any preview open is now stale
-});
+}
 
 // ---------------------------------------------------------------------------
 // Trim screen — keep only part of one activity or file
@@ -2587,16 +2648,33 @@ function renderMergeShift(m) {
   box.appendChild(line);
 }
 
+// Sends the current merge settings. The two recordings are kept in the
+// server's memory only: if it restarted meanwhile (a new version deployed,
+// a restart, falling asleep), the merge is "expired" (410) — then it is
+// prepared again from the phone's own selection, and the request retried.
+async function mergeRequest(url) {
+  const m = state.merge;
+  const send = () => fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token: m.token, rules: mergeRules(m), shift: mergeShiftBody(m),
+                           ignore_stationary: document.getElementById("merge-ignore-stationary").checked }),
+  });
+  const res = await send();
+  if (res.status !== 410) return res;
+  const again = await postSelection("/merge/prepare", m.selected, {}, true);
+  if (!again.ok) return res;
+  const data = await again.json().catch(() => null);
+  if (!data || !data.token) return res;
+  m.token = data.token;
+  return send();
+}
+
 async function refreshMergePreview() {
   const m = state.merge;
   showMergeError("");
   try {
-    const res = await fetch("/merge/preview", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token: m.token, rules: mergeRules(m), shift: mergeShiftBody(m),
-                             ignore_stationary: document.getElementById("merge-ignore-stationary").checked }),
-    });
+    const res = await mergeRequest("/merge/preview");
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       showMergeError(data.error || "The preview couldn't be updated.");
@@ -2654,12 +2732,7 @@ document.getElementById("merge-apply-btn").addEventListener("click", async () =>
   btn.textContent = "Merging…";
   showMergeError("");
   try {
-    const res = await fetch("/merge/build", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token: m.token, rules: mergeRules(m), shift: mergeShiftBody(m),
-                             ignore_stationary: document.getElementById("merge-ignore-stationary").checked }),
-    });
+    const res = await mergeRequest("/merge/build");
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       showMergeError(err.error || "Merging failed.");

@@ -489,10 +489,12 @@ body.modal-open { overflow: hidden; }
 }
 
 /* ---------- Merge 2 recordings ---------- */
-:root { --src-a: #fc4c02; --src-b: #334155; --merge: #1e3a8a; }
+:root { --src-a: #fc4c02; --src-b: #334155; --merge: #334155; }
 .btn-merge { background: var(--merge); color: white; }
-.btn-merge:disabled { background: #a3b1d6; cursor: not-allowed; }
+.btn-merge:disabled { background: #a7b0bd; cursor: not-allowed; }
 .merge-hint { margin-top: -4px; }
+/* Files dragged over the list screen (from the Finder, on a computer) */
+body.drag-over #app { outline: 3px dashed var(--accent); outline-offset: 6px; border-radius: 12px; }
 .merge-sources { list-style: none; padding: 0; margin: 0 0 12px; }
 .merge-sources li { display: flex; align-items: flex-start; gap: 10px; margin: 8px 0; font-size: 0.9rem; }
 .merge-sources .src-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }

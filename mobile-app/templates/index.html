@@ -36,6 +36,7 @@
       <p class="intro">
         Fix, trim and combine your GPS activities directly from your phone.
       </p>
+      <p id="splash-notice" class="review-warn hidden"></p>
       <a class="btn btn-primary" href="/login">Connect with Strava</a>
       <button id="guest-btn" class="btn btn-secondary" type="button">
         Continue without Strava
@@ -102,11 +103,14 @@
       <button id="combine-btn" class="btn btn-primary" disabled>
         Combine selected activities
       </button>
+      <p class="hint merge-hint">
+        For activities that follow each other (e.g. a ride split in two by a pause or a dead battery): they become one.
+      </p>
       <button id="merge-btn" class="btn btn-merge" disabled>
         Merge 2 recordings of the same ride
       </button>
       <p id="merge-hint" class="hint merge-hint">
-        Tick the 2 recordings of one ride (e.g. watch + bike computer) to merge their data — useful to add what your main device didn't record, like temperature, cadence or power, or the start of a ride it missed.
+        For 2 recordings of the same ride (e.g. watch + bike computer): keep the best of each, like temperature, cadence or power your main device didn't record, or the start of a ride it missed.
       </p>
     </section>
 

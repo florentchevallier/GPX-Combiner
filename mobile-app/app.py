@@ -78,7 +78,7 @@ OAUTH_REDIRECT_URI = f"{APP_BASE_URL}/oauth/callback"
 # a discreet build counter in the footer, incremented by one on every file
 # handed over, so it's obvious at a glance whether the phone is actually
 # running the latest deploy or an older cached one.
-BUILD_ID = "60"
+BUILD_ID = "62"
 
 app = Flask(__name__)
 app.secret_key = os.environ["FLASK_SECRET_KEY"]
@@ -222,9 +222,9 @@ def oauth_callback():
     if error or not code:
         if session.get("athlete_id"):
             return redirect("/app/")
-        return _oauth_error_page(
-            "Authorization was cancelled or denied on Strava's side."
-        )
+        # Cancelled or denied on Strava's screen: back to the start screen,
+        # which says so, rather than an error page.
+        return redirect("/app/?auth=denied")
 
     # Must match the state stored by /login in this browser, and is used
     # only once. A duplicate of a callback that already logged the user in
