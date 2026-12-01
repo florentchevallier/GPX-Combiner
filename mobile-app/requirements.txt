@@ -2,3 +2,4 @@ Flask>=3.0
 requests>=2.31
 python-dotenv>=1.0
 gunicorn>=21.0
+fitdecode>=0.10

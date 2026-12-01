@@ -395,7 +395,7 @@ function activityItem(activity, isChecked) {
   const start = formatStartTime(activity);
   const when = formatDate(activity.start_date_local) + (start ? `, ${start}` : "");
   const metaLine = (activity._isLocal
-    ? `Local GPX file · ${when}`
+    ? `Local ${activity._isFit ? "FIT" : "GPX"} file · ${when}`
     : `${escapeHtml(activity.type)} · ${when} · ` +
       `${formatDuration(activity.moving_time)} · ${formatDistance(activity.distance)}`) +
     (device ? ` · ${escapeHtml(device)}` : "");
@@ -475,7 +475,7 @@ function renderActivityList() {
     }
     const locals = state.activities.filter(a => a._section === "local");
     if (locals.length > 0) {
-      const section = listSection("local", "Local GPX files");
+      const section = listSection("local", "Local files");
       const ul = section.querySelector("ul");
       locals.forEach(a => ul.appendChild(item(a)));
       extra.appendChild(section);
@@ -507,6 +507,9 @@ function updateCombineButtonState() {
   const selected = getSelectedActivities();
   combineBtn.disabled = selected.length < 1;
   combineBtn.textContent = combineButtonLabel(selected);
+  // Merging takes exactly 2 recordings of one ride.
+  document.getElementById("merge-btn").disabled = selected.length !== 2;
+  document.getElementById("merge-hint").classList.toggle("hidden", selected.length === 2);
 }
 
 function showHomeError(msg) {
@@ -740,12 +743,30 @@ function getIncludeSettings() {
 // Reads the file name and start date out of a GPX file, the same way the
 // desktop app locates a track's start time: <metadata><time> if present,
 // else the first <trkpt><time>. Returns null if the file isn't valid XML.
+// A FIT file as GPX text (converted by the server, which keeps the device
+// as creator), or null if it can't be read.
+async function fitToGpx(file) {
+  try {
+    const gz = await gzipBlob(file);
+    const name = file.name.replace(/\.fit$/i, "");
+    const res = await fetch(`/fit-to-gpx?name=${encodeURIComponent(name)}`, {
+      method: "POST",
+      headers: gz ? { "Content-Type": "application/octet-stream", "Content-Encoding": "gzip" }
+                  : { "Content-Type": "application/octet-stream" },
+      body: gz || file,
+    });
+    return res.ok ? await res.text() : null;
+  } catch (e) {
+    return null;
+  }
+}
+
 function parseLocalGpxFile(filename, text) {
   const doc = new DOMParser().parseFromString(text, "application/xml");
   if (doc.querySelector("parsererror")) return null;
 
   const nameEl = doc.querySelector("metadata > name") || doc.querySelector("trk > name");
-  const name = (nameEl && nameEl.textContent.trim()) || filename.replace(/\.gpx$/i, "");
+  const name = (nameEl && nameEl.textContent.trim()) || filename.replace(/\.(gpx|fit)$/i, "");
 
   const timeEl = doc.querySelector("metadata > time") || doc.querySelector("trkpt > time");
   const startDate = timeEl ? timeEl.textContent.trim() : null;
@@ -778,7 +799,18 @@ document.getElementById("local-file-input").addEventListener("change", async (e)
     state.guestMode ? [] : state.activities.filter(a => a._isLocal).map(a => a._localKey));
   const parsed = [];
   for (const file of files) {
-    const text = await file.text();
+    let text;
+    if (/\.fit$/i.test(file.name)) {
+      // FIT files are converted to GPX by the server, then handled as any
+      // local GPX (combine, trim, merge).
+      text = await fitToGpx(file);
+      if (!text) {
+        showHomeError(`"${file.name}" couldn't be read as a FIT activity with GPS positions — skipped.`);
+        continue;
+      }
+    } else {
+      text = await file.text();
+    }
     const meta = parseLocalGpxFile(file.name, text);
     if (!meta) {
       showHomeError(`"${file.name}" doesn't look like a valid GPX file with a track date — skipped.`);
@@ -800,6 +832,8 @@ document.getElementById("local-file-input").addEventListener("change", async (e)
       _isLocal: true,
       _section: "local",
       _localContent: text,
+      _isFit: /\.fit$/i.test(file.name),
+      _fileName: file.name,
       _gpxType: meta.gpxType,
     });
   }
@@ -1516,6 +1550,30 @@ document.getElementById("view-home").addEventListener("change", (e) => {
   if (e.target.closest(".activity-list")) updateCombineButtonState();
 });
 
+// Sends the selected items (Strava activities and local files, each with
+// its trim) gzipped to /combine or /merge/prepare.
+async function postSelection(url, selected, extra = {}, useFileNames = false) {
+  const trimOf = a => (a._trim ? { ranges: a._trim.ranges } : null);
+  const body = {
+    activities: selected.filter(a => !a._isLocal).map((a) => {
+      const { _track, _trim, ...activity } = a;
+      return { ...activity, trim: trimOf(a) };
+    }),
+    local_files: selected.filter(a => a._isLocal)
+      .map(a => ({ name: (useFileNames && a._fileName) || a.name, content: a._localContent, trim: trimOf(a) })),
+    ...extra,
+  };
+  const json = JSON.stringify(body);
+  const gz = await gzipBlob(json);
+  return fetch(url, {
+    method: "POST",
+    headers: gz
+      ? { "Content-Type": "application/json", "Content-Encoding": "gzip" }
+      : { "Content-Type": "application/json" },
+    body: gz || json,
+  });
+}
+
 document.getElementById("combine-btn").addEventListener("click", async () => {
   clearHomeError();
   const selected = getSelectedActivities();
@@ -1530,26 +1588,7 @@ document.getElementById("combine-btn").addEventListener("click", async () => {
     // its own list, the server puts everything in chronological order.
     // A trimmed item carries the part to keep (see the trim screen); the
     // track data cached for that screen stays on the phone.
-    const trimOf = a => (a._trim ? { ranges: a._trim.ranges } : null);
-    const body = {
-      activities: selected.filter(a => !a._isLocal).map((a) => {
-        const { _track, _trim, ...activity } = a;
-        return { ...activity, trim: trimOf(a) };
-      }),
-      local_files: selected.filter(a => a._isLocal)
-        .map(a => ({ name: a.name, content: a._localContent, trim: trimOf(a) })),
-      include: getIncludeSettings(),
-    };
-
-    const json = JSON.stringify(body);
-    const gz = await gzipBlob(json);
-    const res = await fetch("/combine", {
-      method: "POST",
-      headers: gz
-        ? { "Content-Type": "application/json", "Content-Encoding": "gzip" }
-        : { "Content-Type": "application/json" },
-      body: gz || json,
-    });
+    const res = await postSelection("/combine", selected, { include: getIncludeSettings() });
 
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
@@ -1995,3 +2034,492 @@ function onUploadSuccess(activityId) {
 }
 
 init();
+
+// ---------------------------------------------------------------------------
+// Merge 2 recordings of the same ride (e.g. watch + bike computer)
+// ---------------------------------------------------------------------------
+// The user picks the BASE recording (its GPS track is kept): it is "A",
+// always in orange; the other one is "B" (anthracite) and only adds data.
+// The server knows the two sources by start order (0 = started first, see
+// core/merge_core.py); everything here is kept by source index and shown
+// as A/B according to the chosen base. Each change asks the server for a
+// new preview; "Merge" asks for the file, then the usual review screen.
+
+const MERGE_KEYS = [
+  ["gps", "🧭 GPS track"], ["hr", "💗 Heart rate"], ["cad", "🦵 Cadence"],
+  ["power", "⚡ Power"], ["temp", "🌡️ Temperature"],
+];
+const MERGE_SETTINGS_KEY = "gpxcombiner.mergeSettings";
+
+// 💻 indoor trainer apps, ⌚️ watches, 📟 bike computers, 📱 phone apps,
+// a red ❓ otherwise — guessed from the device name.
+function deviceIcon(name) {
+  const n = (name || "").toLowerCase();
+  if (!n) return '<span class="dev-unknown">❓</span>';
+  if (/zwift|rouvy|mywhoosh|tacx|trainerroad|systm|kinomap|fulgaz|bkool|indievelo/.test(n)) return "💻";
+  if (/watch|forerunner|f[eē]nix|venu|v[ií]voactive|instinct|epix|enduro|marq|coros (pace|apex|vertix)|suunto|polar|fitbit|amazfit|cirqa/.test(n)) return "⌚️";
+  if (/edge|elemnt|karoo|bryton|rider|igpsport|binavi|magene|xoss|sigma|rox|dura|bolt|roam/.test(n)) return "📟";
+  if (/app|health|phone|strava/.test(n)) return "📱";
+  return '<span class="dev-unknown">❓</span>';
+}
+
+// Role of a source index: "A" for the base, "B" for the other.
+const roleOf = (m, i) => (i === m.base ? "A" : "B");
+
+// The rules sent to the server (by source index). A data the user hasn't
+// changed follows the base: base first, completed by the other.
+function mergeRules(m) {
+  const other = 1 - m.base;
+  const rules = { gps: { rule: m.complete ? "priority" : "only", source: m.base } };
+  for (const [key] of MERGE_KEYS) {
+    if (key === "gps") continue;
+    const owners = [0, 1].filter(i => m.preview.sources[i].has[key]);
+    if (owners.length === 0) continue;
+    if (m.data[key]) rules[key] = m.data[key];
+    else if (owners.length === 2) rules[key] = { rule: "priority", source: m.base };
+    else rules[key] = { rule: "only", source: owners[0] };
+  }
+  return rules;
+}
+
+// Menu values are written in roles (A/B), turned into source indexes.
+function roleValue(m, r) {
+  if (!r || r.rule === "remove") return "remove";
+  return `${r.rule}:${roleOf(m, r.source)}`;
+}
+
+function roleRule(m, v) {
+  const [rule, role] = v.split(":");
+  if (!role) return { rule };
+  return { rule, source: role === "A" ? m.base : 1 - m.base };
+}
+
+function dataOptions(m, owners) {
+  if (owners.length === 2) {
+    return [["priority:A", "Use A, complete with B"], ["priority:B", "Use B, complete with A"],
+            ["only:A", "Keep A only"], ["only:B", "Keep B only"], ["remove", "Discard"]];
+  }
+  const role = roleOf(m, owners[0]);
+  return [[`only:${role}`, `Keep ${role} only`], ["remove", "Discard"]];
+}
+
+// Remembered per pair of devices, by device name: the base, "complete",
+// and the data changed by hand.
+function pairKey(devices) {
+  return devices[0] && devices[1] && devices[0] !== devices[1] ? [...devices].sort().join("|") : null;
+}
+
+function saveMergeSettings(m) {
+  const key = pairKey(m.devices);
+  if (!key) return;
+  const data = {};
+  for (const [k, r] of Object.entries(m.data)) {
+    data[k] = r.source === undefined ? { rule: r.rule } : { rule: r.rule, device: m.devices[r.source] };
+  }
+  try {
+    const all = JSON.parse(localStorage.getItem(MERGE_SETTINGS_KEY) || "{}");
+    all[key] = { base: m.devices[m.base], complete: m.complete, data };
+    localStorage.setItem(MERGE_SETTINGS_KEY, JSON.stringify(all));
+  } catch (e) { /* storage unavailable */ }
+}
+
+function loadMergeSettings(m) {
+  const key = pairKey(m.devices);
+  if (!key) return;
+  try {
+    const saved = (JSON.parse(localStorage.getItem(MERGE_SETTINGS_KEY) || "{}"))[key];
+    if (!saved) return;
+    if (m.devices.includes(saved.base)) m.base = m.devices.indexOf(saved.base);
+    m.complete = saved.complete !== false;
+    for (const [k, r] of Object.entries(saved.data || {})) {
+      m.data[k] = r.device === undefined ? { rule: r.rule } : { rule: r.rule, source: m.devices.indexOf(r.device) };
+    }
+  } catch (e) { /* nothing remembered */ }
+}
+
+function clockOf(t) {
+  return new Date(t * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+}
+
+function showMergeError(msg) {
+  const el = document.getElementById("merge-error");
+  el.textContent = msg || "";
+  el.classList.toggle("hidden", !msg);
+}
+
+function mergeSpan() {
+  const srcs = state.merge.preview.sources;
+  return [Math.min(srcs[0].start, srcs[1].start), Math.max(srcs[0].end, srcs[1].end)];
+}
+
+// A bar: spans [start, end, class] placed on the common time axis.
+function mergeBar(spans, extraClass = "") {
+  const [t0, t1] = mergeSpan();
+  const len = Math.max(1, t1 - t0);
+  const bar = document.createElement("div");
+  bar.className = `merge-bar ${extraClass}`;
+  for (const [a, b, cls] of spans) {
+    const sp = document.createElement("span");
+    sp.className = cls;
+    sp.style.left = `${(100 * (a - t0)) / len}%`;
+    sp.style.width = `${(100 * Math.max(1, b - a)) / len}%`;
+    bar.appendChild(sp);
+  }
+  return bar;
+}
+
+function mergeLine(label, bar, share = "") {
+  const line = document.createElement("div");
+  line.className = "merge-line";
+  const l = document.createElement("span");
+  l.className = "line-label";
+  l.innerHTML = label === "Result" ? "Result"
+    : `<span class="src-chip small src-${label === "A" ? "a" : "b"}">${label}</span>`;
+  const sh = document.createElement("span");
+  sh.className = "share";
+  sh.textContent = share;
+  line.append(l, bar, sh);
+  return line;
+}
+
+// The graph of one data (altitude for the GPS track): both devices' values
+// in one chart, on the same scale and time axis as the bars; the source
+// the setting uses first is drawn on top. Min and max on the right.
+const GRAPH_SERIES = { gps: ["ele", "m"], hr: ["hr", "bpm"], cad: ["cad", "rpm"], power: ["power", "W"], temp: ["temp", "°C"] };
+
+function mergeGraph(m, key, front) {
+  const [field, unit] = GRAPH_SERIES[key];
+  // rows: [t, mean, min, max, (1 = starts after a real interruption)]
+  const series = [0, 1].map(i => (m.preview.sources[i].series || {})[field] || []);
+  const rows = series.flat();
+  const wrap = document.createElement("div");
+  wrap.className = "merge-graph";
+  if (rows.length === 0) {
+    wrap.innerHTML = `<p class="hint">No values.</p>`;
+    return wrap;
+  }
+  const [t0, t1] = mergeSpan();
+  let lo = Math.min(...rows.map(r => r[2])), hi = Math.max(...rows.map(r => r[3]));
+  if (hi === lo) { hi += 1; lo -= 1; }
+  const W = 1000, H = 120;
+  const x = t => (((t - t0) / Math.max(1, t1 - t0)) * W).toFixed(1);
+  const y = v => (H - ((v - lo) / (hi - lo)) * (H - 8) - 4).toFixed(1);
+  // continuous parts: a new one at each real interruption
+  const parts = (pts) => {
+    const out = [];
+    for (const r of pts) {
+      if (out.length === 0 || r[4]) out.push([]);
+      out[out.length - 1].push(r);
+    }
+    return out;
+  };
+  const draw = (i, width) => {
+    const color = i === m.base ? MERGE_COLORS.a : MERGE_COLORS.b;
+    let svg = "";
+    for (const part of parts(series[i])) {
+      if (part.length > 1) {
+        const band = part.map(r => `${x(r[0])},${y(r[3])}`).concat(
+          [...part].reverse().map(r => `${x(r[0])},${y(r[2])}`)).join(" ");
+        svg += `<polygon points="${band}" fill="${color}" fill-opacity="0.15" stroke="none"/>`;
+        svg += `<polyline points="${part.map(r => `${x(r[0])},${y(r[1])}`).join(" ")}" fill="none" ` +
+               `stroke="${color}" stroke-width="${width}" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>`;
+      } else if (part.length === 1) {
+        svg += `<circle cx="${x(part[0][0])}" cy="${y(part[0][1])}" r="3" fill="${color}"/>`;
+      }
+    }
+    return svg;
+  };
+  const fmt = v => (Math.abs(v) >= 100 ? Math.round(v) : Math.round(v * 10) / 10);
+  wrap.innerHTML =
+    `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" class="merge-graph-svg">` +
+    `${draw(1 - front, 1.5)}${draw(front, 2.5)}</svg>` +
+    `<div class="merge-graph-scale"><span>${fmt(hi)} ${unit}</span><span>${fmt(lo)} ${unit}</span></div>`;
+  wrap.querySelector("svg").addEventListener("click", (e) => {
+    const box = e.currentTarget.getBoundingClientRect();
+    showMergeMarker(t0 + ((e.clientX - box.left) / box.width) * (t1 - t0));
+  });
+  return wrap;
+}
+
+// ▶️ Graph / 🔽 Graph under the result line, open or closed per data.
+function graphToggle(row, m, key, front) {
+  const open = m.graphOpen.has(key);
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "merge-graph-toggle";
+  btn.textContent = `${open ? "🔽" : "▶️"} Graph`;
+  btn.addEventListener("click", () => {
+    if (m.graphOpen.has(key)) m.graphOpen.delete(key); else m.graphOpen.add(key);
+    renderMerge();
+    drawMergeMap();
+  });
+  row.appendChild(btn);
+  if (open) row.appendChild(mergeGraph(m, key, front));
+}
+
+// The lines of one data: A (base) first, then B, then the result.
+function mergeLines(row, m, key) {
+  const p = m.preview;
+  const ignore = document.getElementById("merge-ignore-stationary").checked;
+  for (const i of [m.base, 1 - m.base]) {
+    const s = p.sources[i];
+    const cls = i === m.base ? "fill-a" : "fill-b";
+    const spans = (s.periods[key] || []).map(([a, b]) => [a, b, cls]);
+    // hatched: B's stationary start/end, never used to complete A
+    if (i !== m.base && s.has[key] && s.window && ignore) {
+      spans.push([s.start, s.window[0], "hatch"], [s.window[1], s.end, "hatch"]);
+    }
+    row.appendChild(mergeLine(roleOf(m, i), mergeBar(spans)));
+  }
+  const res = p.result[key] || { runs: [], share: 0 };
+  const spans = res.runs.filter(r => r[2] !== null)
+    .map(([a, b, src]) => [a, b, src === m.base ? "fill-a" : "fill-b"]);
+  row.appendChild(mergeLine("Result", mergeBar(spans, "result"), `${res.share}%`));
+}
+
+// The map: the result track, orange where it comes from A, anthracite
+// where B completes it; B's stationary start/end left out, dashed grey.
+// Tapping a bar puts a marker where the track was at that time.
+const MERGE_COLORS = { a: "#fc4c02", b: "#334155" };
+
+function drawMergeMap() {
+  if (typeof L === "undefined") return;
+  const m = state.merge;
+  const map = ensureMap("merge-map", "merge");
+  map.invalidateSize();
+  clearMapLayers(map);
+  m.marker = null;
+  const track = m.preview.track || [];
+  if (track.length === 0) return;
+  if (document.getElementById("merge-ignore-stationary").checked) {
+    for (const part of (m.preview.sources[1 - m.base].stationary || [])) {
+      if (part.length > 1) L.polyline(part, { color: "#888", weight: 3, opacity: 0.8, dashArray: "4 6" }).addTo(map);
+    }
+  }
+  let run = [], runSrc = track[0][3];
+  const flush = () => {
+    if (run.length > 1) {
+      L.polyline(run, { color: runSrc === m.base ? MERGE_COLORS.a : MERGE_COLORS.b, weight: 5 }).addTo(map);
+    }
+  };
+  for (const [, lat, lon, src] of track) {
+    if (src !== runSrc) {
+      flush();
+      run = run.length ? [run[run.length - 1]] : [];
+      runSrc = src;
+    }
+    run.push([lat, lon]);
+  }
+  flush();
+  const first = [track[0][1], track[0][2]];
+  const last = [track[track.length - 1][1], track[track.length - 1][2]];
+  L.circleMarker(first, { radius: 7, color: "#fff", weight: 2, fillColor: MERGE_COLORS.a, fillOpacity: 1 }).addTo(map);
+  L.circleMarker(last, { radius: 7, color: MERGE_COLORS.a, weight: 2, fillColor: "#fff", fillOpacity: 1 }).addTo(map);
+  if (!m.mapFitted) {
+    map.fitBounds(L.latLngBounds(track.map(p => [p[1], p[2]])), { padding: [20, 20] });
+    m.mapFitted = true;
+  }
+}
+
+function showMergeMarker(t) {
+  if (typeof L === "undefined") return;
+  const m = state.merge;
+  const track = m.preview.track || [];
+  if (track.length === 0) return;
+  let best = track[0];
+  for (const p of track) if (Math.abs(p[0] - t) < Math.abs(best[0] - t)) best = p;
+  const map = ensureMap("merge-map", "merge");
+  if (m.marker) map.removeLayer(m.marker);
+  m.marker = L.circleMarker([best[1], best[2]], { radius: 8, color: "#1a1a1a", weight: 3, fillColor: "#fff", fillOpacity: 1 })
+    .bindTooltip(clockOf(best[0]), { permanent: true, direction: "top", offset: [0, -8] })
+    .addTo(map);
+}
+
+document.getElementById("merge-rows").addEventListener("click", (e) => {
+  const bar = e.target.closest(".merge-bar");
+  if (!bar || !state.merge) return;
+  const box = bar.getBoundingClientRect();
+  const [t0, t1] = mergeSpan();
+  showMergeMarker(t0 + ((e.clientX - box.left) / box.width) * (t1 - t0));
+});
+
+function renderMerge() {
+  const m = state.merge;
+  const p = m.preview;
+  const sources = document.getElementById("merge-sources");
+  sources.innerHTML = "";
+  p.sources.forEach((s, i) => {
+    const li = document.createElement("li");
+    li.innerHTML = `<span class="dev-icon">${deviceIcon(m.devices[i])}</span>` +
+      `<span class="src-text"><strong>${escapeHtml(m.devices[i] || "Unknown device")}</strong>` +
+      `<span class="src-meta">🏷️ ${escapeHtml(m.names[i] || "")}</span>` +
+      `<span class="src-meta">⏱️ ${clockOf(s.start)} → ${clockOf(s.end)}</span></span>`;
+    sources.appendChild(li);
+  });
+
+  const [t0, t1] = mergeSpan();
+  document.getElementById("merge-axis").innerHTML = [t0, (t0 + t1) / 2, t1]
+    .map((t, i) => `<span style="left:${i * 50}%">${clockOf(t)}</span>`).join("");
+
+  const rows = document.getElementById("merge-rows");
+  rows.innerHTML = "";
+  const rules = mergeRules(m);
+  for (const [key, label] of MERGE_KEYS) {
+    const row = document.createElement("div");
+    row.className = "merge-row";
+    const head = document.createElement("div");
+    head.className = "merge-row-head";
+    head.innerHTML = `<strong>${label}</strong>`;
+    row.appendChild(head);
+
+    if (key === "gps") {
+      // The base: one button per device, the chosen one in orange.
+      const pick = document.createElement("div");
+      pick.className = "merge-base-pick";
+      [0, 1].forEach((i) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `btn ${i === m.base ? "btn-primary" : "btn-other"}`;
+        btn.innerHTML = `${deviceIcon(m.devices[i])} Select ${escapeHtml(m.devices[i] || m.names[i] || (i ? "second" : "first"))}`;
+        btn.addEventListener("click", () => {
+          if (m.base === i) return;
+          m.base = i;
+          refreshMergePreview();
+        });
+        pick.appendChild(btn);
+      });
+      row.appendChild(pick);
+      const opt = document.createElement("label");
+      opt.className = "merge-option merge-complete";
+      opt.innerHTML = `<input type="checkbox" ${m.complete ? "checked" : ""}> Complete with B where A has no track`;
+      opt.querySelector("input").addEventListener("change", (e) => {
+        m.complete = e.target.checked;
+        refreshMergePreview();
+      });
+      row.appendChild(opt);
+      mergeLines(row, m, key);
+      graphToggle(row, m, key, m.base);
+      rows.appendChild(row);
+      continue;
+    }
+
+    const owners = [0, 1].filter(i => p.sources[i].has[key]);
+    if (owners.length === 0) {
+      head.insertAdjacentHTML("beforeend", `<span class="merge-none">No data</span>`);
+      rows.appendChild(row);
+      continue;
+    }
+    const select = document.createElement("select");
+    select.dataset.key = key;
+    for (const [v, text] of dataOptions(m, owners)) {
+      const o = document.createElement("option");
+      o.value = v;
+      o.textContent = text;
+      select.appendChild(o);
+    }
+    select.value = roleValue(m, rules[key]);
+    if (select.selectedIndex < 0) select.selectedIndex = 0;
+    select.addEventListener("change", () => {
+      m.data[key] = roleRule(m, select.value);
+      refreshMergePreview();
+    });
+    head.appendChild(select);
+    mergeLines(row, m, key);
+    graphToggle(row, m, key, rules[key] && rules[key].source !== undefined ? rules[key].source : m.base);
+    rows.appendChild(row);
+  }
+}
+
+async function refreshMergePreview() {
+  const m = state.merge;
+  showMergeError("");
+  try {
+    const res = await fetch("/merge/preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: m.token, rules: mergeRules(m),
+                             ignore_stationary: document.getElementById("merge-ignore-stationary").checked }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showMergeError(data.error || "The preview couldn't be updated.");
+      return;
+    }
+    m.preview = data.preview;
+    renderMerge();
+    drawMergeMap();
+  } catch (e) {
+    showMergeError("The preview couldn't be updated (connection problem?).");
+  }
+}
+
+document.getElementById("merge-btn").addEventListener("click", async () => {
+  clearHomeError();
+  const selected = getSelectedActivities();
+  if (selected.length !== 2) return;
+  const btn = document.getElementById("merge-btn");
+  btn.disabled = true;
+  btn.textContent = "Preparing…";
+  try {
+    const res = await postSelection("/merge/prepare", selected, {}, true);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showHomeError(data.error || "Preparing the merge failed.");
+      return;
+    }
+    // Base by default: the one chosen last time for these two devices,
+    // otherwise the one that started first.
+    state.merge = { token: data.token, devices: data.devices, names: data.names,
+                    preview: data.preview, selected, base: 0, complete: true, data: {}, graphOpen: new Set() };
+    loadMergeSettings(state.merge);
+    document.getElementById("merge-ignore-stationary").checked = true;
+    showMergeError("");
+    renderMerge();
+    showView("view-merge");
+    drawMergeMap();
+    refreshMergePreview();
+  } catch (e) {
+    showHomeError("Preparing the merge failed (connection problem?).");
+  } finally {
+    btn.textContent = "Merge 2 recordings of the same ride";
+    updateCombineButtonState();
+  }
+});
+
+document.getElementById("merge-ignore-stationary").addEventListener("change", refreshMergePreview);
+document.getElementById("merge-cancel-btn").addEventListener("click", () => showView("view-home"));
+
+document.getElementById("merge-apply-btn").addEventListener("click", async () => {
+  const m = state.merge;
+  const btn = document.getElementById("merge-apply-btn");
+  btn.disabled = true;
+  btn.textContent = "Merging…";
+  showMergeError("");
+  try {
+    const res = await fetch("/merge/build", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: m.token, rules: mergeRules(m),
+                             ignore_stationary: document.getElementById("merge-ignore-stationary").checked }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      showMergeError(err.error || "Merging failed.");
+      return;
+    }
+    state.combinedBlobText = await res.text();
+    let devices = [];
+    try { devices = JSON.parse(res.headers.get("X-Source-Devices") || "[]"); } catch (e) { /* none */ }
+    fillDeviceList(devices);
+    saveMergeSettings(m);
+    openReviewScreen(m.selected);
+    // One ride: its name is the base's, not "A + B".
+    document.getElementById("activity-name").value =
+      (m.names[m.base] || m.names[0] || "").replace(/\.(fit|gpx)$/i, "");
+  } catch (e) {
+    showMergeError("Merging failed (connection problem?).");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Merge";
+  }
+});

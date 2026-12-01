@@ -430,3 +430,50 @@ h2 { font-size: 1.1rem; margin: 20px 0 10px; }
   font-size: 0.65rem;
   color: #b3b3b3;
 }
+
+/* ---------- Merge 2 recordings ---------- */
+:root { --src-a: #fc4c02; --src-b: #334155; --merge: #1e3a8a; }
+.btn-merge { background: var(--merge); color: white; }
+.btn-merge:disabled { background: #a3b1d6; cursor: not-allowed; }
+.merge-hint { margin-top: -4px; }
+.merge-sources { list-style: none; padding: 0; margin: 0 0 12px; }
+.merge-sources li { display: flex; align-items: flex-start; gap: 10px; margin: 8px 0; font-size: 0.9rem; }
+.merge-sources .src-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.merge-sources .src-text span { overflow-wrap: anywhere; }
+.src-chip { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 22px; height: 22px; border-radius: 6px; color: white; font-weight: 700; font-size: 0.8rem; line-height: 1; }
+.src-chip.small { width: 18px; height: 18px; font-size: 0.7rem; border-radius: 5px; }
+.src-a { background: var(--src-a); }
+.src-b { background: var(--src-b); }
+.merge-sources .src-meta { color: var(--muted); font-size: 0.8rem; }
+.merge-axis { position: relative; height: 16px; margin: 0 40px 2px 54px; font-size: 0.7rem; color: var(--muted); }
+.merge-axis span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.merge-axis span:first-child { transform: none; }
+.merge-axis span:last-child { transform: translateX(-100%); }
+.merge-row { border-top: 1px solid var(--border); padding: 10px 0 8px; }
+.merge-row-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.merge-row-head strong { font-size: 0.95rem; }
+.merge-row-head select { flex: 0 1 60%; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); font-size: 0.85rem; }
+.merge-row-head .merge-none { color: var(--muted); font-size: 0.85rem; }
+.merge-line { display: flex; align-items: center; gap: 6px; margin: 3px 0; }
+.merge-line .line-label { flex: 0 0 48px; display: flex; align-items: center; font-size: 0.75rem; font-weight: 700; color: var(--text); line-height: 1; }
+.merge-bar { position: relative; flex: 1; height: 8px; background: var(--bg-alt); border-radius: 4px; overflow: hidden; }
+.merge-bar.result { height: 14px; border: 1px solid var(--border); }
+.merge-bar span { position: absolute; top: 0; bottom: 0; min-width: 2px; }
+.merge-bar .fill-a { background: var(--src-a); }
+.merge-bar .fill-b { background: var(--src-b); }
+.merge-bar .hatch { background: repeating-linear-gradient(45deg, rgba(255,255,255,0.85) 0 3px, transparent 3px 6px); }
+.merge-line .share { flex: 0 0 34px; font-size: 0.75rem; color: var(--muted); text-align: right; }
+.merge-option { display: block; margin: 14px 0 6px; font-size: 0.9rem; }
+.merge-sources .dev-icon { flex: 0 0 26px; font-size: 1.2rem; line-height: 1.3; text-align: center; }
+.dev-unknown { color: var(--error); font-weight: 700; }
+.merge-base-pick { display: flex; gap: 8px; margin: 2px 0 4px; }
+.merge-base-pick .btn { flex: 1; width: auto; margin: 0; padding: 10px 8px; font-size: 0.85rem; }
+.merge-complete { margin: 8px 0 6px; font-size: 0.85rem; }
+.merge-map-hint { margin: -10px 0 10px; font-size: 0.8rem; }
+.merge-bar { cursor: pointer; }
+.btn-other { background: #334155; color: white; }
+.merge-graph-toggle { background: none; border: none; padding: 6px 0 2px; font-size: 0.85rem; color: var(--text); cursor: pointer; }
+/* same width as the bars (label column on the left, share on the right), so the time axis matches */
+.merge-graph { position: relative; margin: 4px 40px 2px 54px; }
+.merge-graph-svg { display: block; width: 100%; height: 110px; background: var(--bg-alt); border-radius: 6px; cursor: pointer; }
+.merge-graph-scale { position: absolute; top: 2px; bottom: 2px; right: -38px; width: 36px; display: flex; flex-direction: column; justify-content: space-between; font-size: 0.65rem; color: var(--muted); text-align: left; line-height: 1.1; pointer-events: none; }

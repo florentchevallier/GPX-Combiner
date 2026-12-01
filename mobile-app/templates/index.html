@@ -94,11 +94,11 @@
       <div class="btn-row">
         <button id="load-more-btn" class="btn btn-secondary hidden">Load 5 more</button>
         <button id="map-toggle-home-btn" class="map-toggle-btn" type="button" title="Preview on map" aria-label="Preview selected activities on map">🗺️</button>
-        <button id="load-local-btn" class="btn btn-secondary">Load local GPX</button>
+        <button id="load-local-btn" class="btn btn-secondary">Load GPX / FIT</button>
       </div>
       <div id="home-map" class="map-preview hidden"></div>
       <div id="extra-sections"></div>
-      <input type="file" id="local-file-input" accept=".gpx" multiple class="hidden">
+      <input type="file" id="local-file-input" accept=".gpx,.fit" multiple class="hidden">
 
       <p id="activities-max-hint" class="hint hidden">
         Looking for older activities? Pick their day with 📅 at the top, or
@@ -111,6 +111,49 @@
       <button id="combine-btn" class="btn btn-primary" disabled>
         Combine selected activities
       </button>
+      <button id="merge-btn" class="btn btn-merge" disabled>
+        Merge 2 recordings of the same ride
+      </button>
+      <p id="merge-hint" class="hint merge-hint">
+        Tick the 2 recordings of one ride (e.g. watch + bike computer) to merge their data.
+      </p>
+    </section>
+
+    <!-- ===================== Screen: merge 2 recordings of one ride ===================== -->
+    <section id="view-merge" class="view hidden">
+      <div class="page-header">
+        <a class="logo-block" href="https://github.com/florentchevallier/GPX-Combiner" target="_blank" rel="noopener">
+          <img class="app-logo" src="{{ url_for('static', filename='img/logo.png') }}" alt="GPX Combiner logo">
+        </a>
+        <div class="page-header-text">
+          <h1>GPX Combiner <span class="accent">mobile</span></h1>
+        </div>
+      </div>
+
+      <div class="page-intro">
+        <h2>Merge 2 recordings</h2>
+        <p class="hint">
+          The same ride, recorded by two devices: select the one whose GPS
+          track to keep (A), then add data from the other one (B) if you
+          like. The originals are never changed.
+        </p>
+      </div>
+
+      <ul id="merge-sources" class="merge-sources"></ul>
+      <div id="merge-map" class="map-preview"></div>
+      <p class="hint merge-map-hint">Tap a bar to see where you were at that time.</p>
+      <div id="merge-axis" class="merge-axis"></div>
+      <div id="merge-rows"></div>
+
+      <label class="merge-option">
+        <input type="checkbox" id="merge-ignore-stationary" checked>
+        Don't complete with B's stationary start/end <span class="hint">(hatched: device left on while standing still)</span>
+      </label>
+
+      <p id="merge-error" class="error hidden"></p>
+
+      <button id="merge-apply-btn" class="btn btn-primary" type="button">Merge</button>
+      <button id="merge-cancel-btn" class="btn btn-secondary" type="button">Cancel</button>
     </section>
 
     <!-- ===================== Screen: trim one activity or file ===================== -->
@@ -228,7 +271,7 @@
   <footer class="app-footer">
     Hitting a limitation here?
     <a href="https://github.com/florentchevallier/GPX-Combiner" target="_blank" rel="noopener">The desktop app</a>
-    does it all, including a map preview.
+    does it all.
     <div class="build-tag">
       By <a href="mailto:florent.chevallier@gmail.com">Florent Chevallier</a>
       · <a href="https://ko-fi.com/florentchevallier" target="_blank" rel="noopener">buy me a coffee</a>

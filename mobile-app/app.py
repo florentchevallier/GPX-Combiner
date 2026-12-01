@@ -53,6 +53,7 @@ from core.strava_client import (
     StravaAPIError,
     build_gpx_from_activity,
 )
+from core.merge_core import fit_to_gpx, merge as merge_recordings, DATA_FIELDS
 from core.gpx_core import (
     combine_gpx_files,
     prepare_single_gpx,
@@ -72,7 +73,7 @@ OAUTH_REDIRECT_URI = f"{APP_BASE_URL}/oauth/callback"
 # a discreet build counter in the footer, incremented by one on every file
 # handed over, so it's obvious at a glance whether the phone is actually
 # running the latest deploy or an older cached one.
-BUILD_ID = "44"
+BUILD_ID = "50"
 
 app = Flask(__name__)
 app.secret_key = os.environ["FLASK_SECRET_KEY"]
@@ -106,8 +107,8 @@ class _TooLarge(Exception):
     pass
 
 
-def _request_json():
-    """The request's JSON body, gunzipped first if the phone compressed it
+def _request_bytes():
+    """The request's body, gunzipped first if the phone compressed it
     (Content-Encoding: gzip), without ever expanding past MAX_GPX_MB."""
     data = request.get_data()
     if request.headers.get("Content-Encoding", "").lower() == "gzip":
@@ -119,7 +120,11 @@ def _request_json():
             raise ValueError("bad gzip")
         if len(data) > limit or d.unconsumed_tail:
             raise _TooLarge()
-    return json.loads(data)
+    return data
+
+
+def _request_json():
+    return json.loads(_request_bytes())
 
 init_db()
 
@@ -593,6 +598,166 @@ def combine():
         # Files with no usable <trkseg>, silently dropped by
         # combine_gpx_files — let the frontend know anyway.
         response.headers["X-Skipped-Files"] = ",".join(skipped)
+    return response
+
+
+# ---------------------------------------------------------------------------
+# FIT files, and merging two recordings of the same ride
+# ---------------------------------------------------------------------------
+
+def _known_devices():
+    """The names in static/known_devices.json (to name a FIT file's device
+    the way Strava does), or none if it can't be read."""
+    try:
+        with open(os.path.join(app.static_folder, "known_devices.json"), encoding="utf-8") as f:
+            return [d["name"] for d in json.load(f).get("devices", [])]
+    except (OSError, ValueError, KeyError):
+        return []
+
+
+@app.route("/fit-to-gpx", methods=["POST"])
+def fit_to_gpx_route():
+    """A FIT activity file (the raw bytes, possibly gzipped by the phone) as
+    a GPX text, its device kept as creator — so a FIT file can be used
+    everywhere a local GPX can. No Strava account needed. ?name= sets the
+    track name (the file name, on the phone)."""
+    try:
+        data = _request_bytes()
+        name = request.args.get("name", "Activity")
+        gpx = fit_to_gpx(data, name=name, known_devices=_known_devices())
+    except ValueError:
+        return jsonify({"error": "This FIT file couldn't be read as an activity with GPS positions."}), 400
+    return app.response_class(gpx, mimetype="application/gpx+xml")
+
+
+# The two recordings being merged, kept in memory between the preview calls
+# (each change of a rule on the phone asks for a new preview: the sources are
+# sent and fetched from Strava only once). Lost on a restart: the phone then
+# starts again. Small: a few entries, half an hour at most.
+MERGE_TTL_SECONDS = 30 * 60
+MERGE_MAX_ENTRIES = 20
+_merge_cache = {}
+
+
+def _merge_cache_put(entry):
+    now = time.time()
+    for k in [k for k, v in _merge_cache.items() if now - v["at"] > MERGE_TTL_SECONDS]:
+        del _merge_cache[k]
+    while len(_merge_cache) >= MERGE_MAX_ENTRIES:
+        del _merge_cache[min(_merge_cache, key=lambda k: _merge_cache[k]["at"])]
+    token = secrets.token_urlsafe(16)
+    _merge_cache[token] = {**entry, "at": now}
+    return token
+
+
+def _merge_cache_get(token):
+    entry = _merge_cache.get(token or "")
+    if not entry or time.time() - entry["at"] > MERGE_TTL_SECONDS:
+        return None
+    if entry.get("athlete_id") != session.get("athlete_id"):
+        return None  # only the one who prepared it
+    entry["at"] = time.time()
+    return entry
+
+
+@app.route("/merge/prepare", methods=["POST"])
+def merge_prepare():
+    """Prepares merging two recordings of the same ride. Body (JSON, may be
+    gzipped), like /combine but exactly two items in total:
+        {"activities": [...], "local_files": [...]}  (each with an optional "trim")
+    Returns {"token", "devices", "names", "preview"}: the preview with the
+    default rules (see core/merge_core.py). The two sources, oldest first,
+    are A (0) and B (1)."""
+    try:
+        body = _request_json()
+    except ValueError:
+        return jsonify({"error": "The data sent couldn't be read. Try again."}), 400
+    items, originals = [], []
+    try:
+        for f in body.get("local_files") or []:
+            originals.append(f["content"])
+            items.append({"content": _apply_trim(f["content"], f.get("trim")), "name": f.get("name", "")})
+        activities = body.get("activities") or []
+        if activities:
+            athlete_id, user = _require_login()
+            with _ClientSession(athlete_id, user) as client:
+                for activity in activities:
+                    streams = client.get_streams(activity["id"])
+                    if "device_name" in activity:
+                        device = activity["device_name"] or ""
+                    else:
+                        try:
+                            device = client.get_activity(activity["id"]).get("device_name") or ""
+                        except StravaAPIError:
+                            device = ""
+                        _log_device(device)
+                    gpx_text = build_gpx_from_activity(activity, streams, creator=device)
+                    if gpx_text is None:
+                        return jsonify({"error": f"\"{activity.get('name', 'An activity')}\" has no GPS data."}), 400
+                    originals.append(gpx_text)
+                    items.append({"content": _apply_trim(gpx_text, activity.get("trim")), "name": activity.get("name", "")})
+    except ValueError:
+        return jsonify({"error": "A trimmed part no longer fits its track. Open the trim screen again and re-apply."}), 400
+    if len(items) != 2:
+        return jsonify({"error": "Tick exactly 2 recordings of the same ride."}), 400
+
+    far_future = datetime.max.replace(tzinfo=timezone.utc)
+    items.sort(key=lambda f: parse_gpx_time(extract_sort_key(f["content"], "")) or far_future)
+    contents = [f["content"] for f in items]
+    try:
+        _, preview = merge_recordings(contents)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    token = _merge_cache_put({"contents": contents, "originals": originals,
+                              "athlete_id": session.get("athlete_id")})
+    return jsonify({"token": token, "devices": [gpx_creator(c) for c in contents],
+                    "names": [f["name"] for f in items], "preview": preview})
+
+
+def _merge_from_request():
+    body = request.get_json(silent=True) or {}
+    entry = _merge_cache_get(body.get("token"))
+    if entry is None:
+        return None, None, (jsonify({"error": "This merge has expired. Go back to the list and start it again."}), 410)
+    rules = {k: v for k, v in (body.get("rules") or {}).items() if k in ("gps",) + DATA_FIELDS}
+    try:
+        gpx, preview = merge_recordings(entry["contents"], rules,
+                                        ignore_stationary=body.get("ignore_stationary", True),
+                                        also_avoid=entry["originals"])
+    except (ValueError, KeyError, TypeError, IndexError):
+        return None, None, (jsonify({"error": "These merge settings couldn't be applied."}), 400)
+    return gpx, preview, entry
+
+
+@app.route("/merge/preview", methods=["POST"])
+def merge_preview_route():
+    """The preview for other rules: {"token", "rules", "ignore_stationary"}."""
+    gpx, preview, err = _merge_from_request()
+    if gpx is None:
+        return err[0], err[1]
+    return jsonify({"preview": preview})
+
+
+@app.route("/merge/build", methods=["POST"])
+def merge_build():
+    """The merged GPX, as /combine returns a combined one (same review
+    screen afterwards): {"token", "rules", "ignore_stationary"}."""
+    gpx, preview, entry = _merge_from_request()
+    if gpx is None:
+        return entry[0], entry[1]
+    response = send_file(io.BytesIO(gpx.encode("utf-8")), as_attachment=True,
+                         download_name="merged.gpx", mimetype="application/gpx+xml")
+    devices = []
+    for c in entry["contents"]:
+        d = gpx_creator(c)
+        if d and d not in devices:
+            devices.append(d)
+    rule = (request.get_json(silent=True) or {}).get("rules", {}).get("gps", {})
+    gps_device = gpx_creator(entry["contents"][rule.get("source", 0) if rule.get("source") in (0, 1) else 0])
+    if gps_device in devices:  # the GPS source's device first: the default
+        devices.remove(gps_device)
+        devices.insert(0, gps_device)
+    response.headers["X-Source-Devices"] = json.dumps(devices)
     return response
 
 

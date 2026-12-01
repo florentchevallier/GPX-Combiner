@@ -31,6 +31,8 @@
 | **Strava** | Log in with your Strava account | Your own Strava API application (one-time setup) | Same as the desktop app |
 | **Combine Strava activities and local GPX files** | ✓ | ✓ | ✓ |
 | **Trim a track at its pauses** | ✓ | Not yet | — |
+| **Merge 2 recordings of one ride** (e.g. watch + bike computer) | ✓ | — | — |
+| **Read FIT files** | ✓ | — | — |
 | **Map preview** | ✓ | ✓ | ✓ (as QGIS layers) |
 | **Send the result to Strava** | ✓ | ✓ | ✓ |
 | **Status** | Open beta, limited to 10 Strava users for now | Released | Beta |
@@ -50,7 +52,7 @@ The mobile app is the quickest way in: nothing to install or set up, and it work
 
 ## Mobile app
 
-👉 **[gpxcombiner.onrender.com](https://gpxcombiner.onrender.com/)** — open it on your phone and log in with Strava (or continue without Strava, for local GPX files only).
+👉 **[gpxcombiner.onrender.com](https://gpxcombiner.onrender.com/)** — open it on your phone and log in with Strava (or continue without Strava, for local GPX or FIT files only).
 
 <p align="center">
   <img src="Art/Screenshots/mobile-home.png" alt="Activities to combine" width="170">
@@ -64,14 +66,15 @@ The mobile app is the quickest way in: nothing to install or set up, and it work
 
 ### What it does
 
-- **Combine any mix** of your recent Strava activities (5 at a time, up to 10 — 20 in Pro mode), the activities of **any day you pick** with 📅 in the phone's own calendar, and **GPX files** from your phone. Each source has its own section; tick what you want, across sections, and everything is put in chronological order.
+- **Combine any mix** of your recent Strava activities (5 at a time, up to 10 — 20 in Pro mode), the activities of **any day you pick** with 📅 in the phone's own calendar, and **GPX or FIT files** from your phone (FIT files are converted on the server, keeping the name of the device that recorded them). Each source has its own section; tick what you want, across sections, and everything is put in chronological order.
 - **Or send a single item on its own**: upload a GPX file from your phone, or a copy of an existing activity — typically a trimmed one.
 - **Trim before using** (✂️ next to each item): the pauses found in the track (2 minutes or more without recording, or a jump in position — e.g. a recording paused during a bus ride) split it into numbered segments, shown on a map. Tick the ones to keep, even non-adjacent ones, with Before/After shortcuts on each pause; then fine-tune the start and the end with two handles, or point by point with the ‹ › buttons. "Color each segment" helps on tangled tracks. Only what's kept is used; the original is never changed.
+- **Merge 2 recordings of the same ride** (e.g. a watch and a bike computer): select the one whose GPS track to keep (A, in orange); it can be completed by the other one (B) where it has no track — B's stationary start and end (device left on while standing still) are left out. Then, for heart rate, cadence, power and temperature: use A or B, each completed by the other, keep only one, or discard. Bars show where each value comes from, a map shows where you were at any time, and a graph per data shows both devices' values on one scale (to spot a sensor gone wrong). Settings are remembered for each pair of devices.
 - **Map preview** (🗺️): the selected activities and files, each in its own color, or the combined track on the review screen.
 - **Pro mode**: choose which of heart rate, cadence, power and temperature to keep in the combined file.
 - **Review, then send**: edit the name (the source names joined by " + ") and the sport, then upload to Strava, download the GPX to your phone, or both. A successful upload shows in place, with a link to the new activity.
 - **No duplicate error**: the combined file starts one second before its first source, so Strava accepts it even while the originals still exist. Delete them afterwards with the direct links on the review screen — the app never deletes anything for you. Strava keeps deleted activities recoverable for 30 days (the review screen links to its "Recently deleted" page, which is desktop-only: a copy button lets you open it on a computer).
-- **Continue without Strava**: no account needed to combine and download local GPX files.
+- **Continue without Strava**: no account needed to combine, merge and download local GPX or FIT files.
 - The combined GPX gets its own `<name>` and a link/description signature in `<metadata>`. Its `creator` names the device that recorded it (the oldest source's by default; "Recorded with" lets you pick another, type one, or leave it empty), and its start is moved back to a second none of its sources started on, so Strava doesn't flag it as a duplicate.
 
 ### Good to know
@@ -205,7 +208,7 @@ None of the three tools has analytics, ads or tracking of any kind.
 
 **Mobile app**
 - Logging in with Strava gives the app's server a token to read your activities and upload new ones on your behalf. It is stored on that server (one per Strava account), used only to call Strava for you, and erased whenever the free host restarts — you then simply log in again.
-- Your activities and GPX files go through the server only to be combined; nothing is kept once the result is sent back to your phone or to Strava.
+- Your activities and GPX/FIT files go through the server only to be combined or merged; nothing is kept once the result is sent back to your phone or to Strava. While you choose the settings of a merge, the two recordings stay in the server's memory, for 30 minutes at most.
 - Map tiles come from OpenStreetMap, and the map library from unpkg.com, loaded directly by your browser.
 - The server's log records the names of the recording devices it comes across (e.g. "Wahoo ELEMNT BOLT"), with nothing that identifies who uses them, to offer device names as suggestions in the app.
 - You can remove the app's access to your Strava account at any time with **Disconnect from Strava** in the app, which also erases your token from the server, or from **Settings → My Apps** on the Strava website.
