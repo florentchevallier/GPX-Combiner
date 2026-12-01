@@ -10,6 +10,7 @@ HR/cadence/power/temperature extension fields.
 """
 
 import math
+import html
 import re
 from datetime import datetime, timedelta, timezone
 
@@ -97,6 +98,45 @@ def shift_first_trkpt_time(content, delta_seconds=-1):
     return content
 
 
+def first_point_time(content):
+    """The time of the track's first point, as an aware UTC datetime
+    (fractions of a second dropped), or None if it can't be read."""
+    pt = FIRST_TRKPT_RE.search(content)
+    if not pt:
+        return None
+    m = TIME_RE.search(pt.group(0))
+    return parse_gpx_time(m.group(1)) if m else None
+
+
+def shift_to_free_start(content, sources):
+    """Moves the track's first point back by one second — or more, until it
+    lands on a second that none of the sources started on. Strava rejects
+    an upload starting at the exact same second as an existing activity
+    (see shift_first_trkpt_time); with several sources, one second back
+    from the combined start can fall exactly on another source's start
+    (e.g. a second device switched on a second earlier). Every source is
+    checked, local files included, since a local file may also be on
+    Strava already."""
+    start = first_point_time(content)
+    if start is None:
+        return shift_first_trkpt_time(content)
+    taken = {first_point_time(s) for s in sources}
+    delta = -1
+    while start + timedelta(seconds=delta) in taken:
+        delta -= 1
+    return shift_first_trkpt_time(content, delta)
+
+
+GPX_CREATOR_RE = re.compile(r'<gpx\b[^>]*?\bcreator\s*=\s*"([^"]*)"', re.S | re.I)
+
+
+def gpx_creator(content):
+    """The <gpx creator="..."> of a file — usually the device or software
+    that recorded it (e.g. "ELEMNT BOLT ..." or a Garmin model) — or ""."""
+    m = GPX_CREATOR_RE.search(content)
+    return html.unescape(m.group(1)).strip() if m else ""
+
+
 def detect_extension_fields(content):
     """Which of hr/cadence/power/temp this GPX's trkpts actually carry."""
     return {key: bool(rx.search(content)) for key, rx in EXT_FIELD_DETECT_RE.items()}
@@ -115,7 +155,7 @@ def strip_extension_fields(content, include):
     return content
 
 
-def combine_gpx_files(files, include=None):
+def combine_gpx_files(files, include=None, also_avoid=()):
     """
     Combine GPX files chronologically into one, the same way the desktop
     app does: the first (oldest) file is the base, and every other file's
@@ -127,6 +167,11 @@ def combine_gpx_files(files, include=None):
     include: optional {"hr": bool, "cadence": bool, "power": bool,
               "temp": bool} — fields not included are stripped from the
               output. Defaults to keeping everything.
+
+    also_avoid: other GPX texts whose start second the combined file must
+              not take either (e.g. the untrimmed originals of trimmed
+              files: on Strava, the activity starts where the original
+              does) — see shift_to_free_start.
 
     Returns (combined_gpx_text, skipped_paths) — skipped_paths lists any
     file (besides the base) that had no <trkseg> and was left out.
@@ -155,11 +200,11 @@ def combine_gpx_files(files, include=None):
         extra_segments.append(strip_extension_fields(seg, include))
 
     combined = base_content[:insert_pos] + "\n" + "\n".join(extra_segments) + base_content[insert_pos:]
-    combined = shift_first_trkpt_time(combined)
+    combined = shift_to_free_start(combined, [f["content"] for f in files] + list(also_avoid))
     return combined, skipped
 
 
-def prepare_single_gpx(content, include=None):
+def prepare_single_gpx(content, include=None, also_avoid=()):
     """The one-file counterpart of combine_gpx_files(): readies a single
     GPX to be sent on its own — same optional stripping of the
     HR/cadence/power/temp fields, same one-second nudge of the first point
@@ -169,7 +214,7 @@ def prepare_single_gpx(content, include=None):
         raise ValueError("File has no track (<trkseg>)")
     if include is None:
         include = {k: True for k in EXTENSION_FIELDS}
-    return shift_first_trkpt_time(strip_extension_fields(content, include))
+    return shift_to_free_start(strip_extension_fields(content, include), [content] + list(also_avoid))
 
 
 # ----------------------------------------------------------------------------

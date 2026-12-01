@@ -195,6 +195,11 @@ class StravaClient:
         except urllib.error.URLError as e:
             raise StravaAPIError(str(e))
 
+    def get_activity(self, activity_id):
+        """The detailed activity — e.g. its "device_name", the device that
+        recorded it, which the activity list doesn't include."""
+        return self._get(f"/activities/{activity_id}")
+
     DEAUTHORIZE_URL = "https://www.strava.com/oauth/deauthorize"
     REVOKE_URL = "https://www.strava.com/oauth/revoke"
 
@@ -461,11 +466,13 @@ def sanitize_filename(name):
     return cleaned or "activity"
 
 
-def build_gpx_from_activity(activity, streams):
+def build_gpx_from_activity(activity, streams, creator="GPX Combiner"):
     """Build a single GPX (one <trk><trkseg>) from a Strava activity + its
     streams — matches the format Strava's own GPX exports use, including the
     <power>/<gpxtpx:...> extensions, so a combined file round-trips cleanly
-    if re-uploaded to Strava. Returns None if the activity has no GPS data."""
+    if re-uploaded to Strava. creator: the device that recorded it, when
+    known (Strava's "device_name"). Returns None if the activity has no GPS
+    data."""
     latlng = streams.get("latlng", {}).get("data")
     if not latlng:
         return None
@@ -485,7 +492,7 @@ def build_gpx_from_activity(activity, streams):
     gpx_type = strava_activity_gpx_type(activity)
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
-        '<gpx version="1.1" creator="GPX Combiner" '
+        f'<gpx version="1.1" creator="{escape_xml(creator)}" '
         'xmlns="http://www.topografix.com/GPX/1/1" '
         'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '
         'xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1" '

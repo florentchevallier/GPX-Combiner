@@ -56,6 +56,7 @@ from core.strava_client import (
 from core.gpx_core import (
     combine_gpx_files,
     prepare_single_gpx,
+    gpx_creator,
     extract_sort_key,
     parse_gpx_time,
     list_trkpts,
@@ -71,7 +72,7 @@ OAUTH_REDIRECT_URI = f"{APP_BASE_URL}/oauth/callback"
 # a discreet build counter in the footer, incremented by one on every file
 # handed over, so it's obvious at a glance whether the phone is actually
 # running the latest deploy or an older cached one.
-BUILD_ID = "40"
+BUILD_ID = "43"
 
 app = Flask(__name__)
 app.secret_key = os.environ["FLASK_SECRET_KEY"]
@@ -403,6 +404,31 @@ def list_activities():
     return jsonify(activities)
 
 
+# Ids per /activities/devices request: one Strava call each (Strava's
+# default read limit is 100 calls per 15 minutes for the whole app).
+MAX_DEVICE_IDS = 20
+
+
+@app.route("/activities/devices")
+def activity_devices():
+    """The device that recorded each of the given activities (?ids=1,2,3),
+    as {id: device name, "" if unknown} — shown in the list so two
+    recordings of the same ride (watch and bike computer) can be told
+    apart, and kept as the GPX creator. The activity list doesn't carry
+    it, only each activity's detail does: one Strava call per id. An id
+    Strava refuses is left out (the phone may ask again later)."""
+    athlete_id, user = _require_login()
+    ids = [int(i) for i in request.args.get("ids", "").split(",") if i.strip().isdigit()][:MAX_DEVICE_IDS]
+    devices = {}
+    with _ClientSession(athlete_id, user) as client:
+        for aid in ids:
+            try:
+                devices[str(aid)] = client.get_activity(aid).get("device_name") or ""
+            except StravaAPIError:
+                pass
+    return jsonify(devices)
+
+
 @app.route("/activities/<int:activity_id>/track")
 def activity_track(activity_id):
     """The lat/lon points of one Strava activity, with each point's time as
@@ -476,6 +502,9 @@ def combine():
     include = body.get("include")  # None => combine_gpx_files keeps everything by default
 
     try:
+        # The untrimmed originals too: the result must not start on any of
+        # their start seconds either (see shift_to_free_start).
+        originals = [f["content"] for f in body.get("local_files") or []]
         files = [{"path": f["name"], "content": _apply_trim(f["content"], f.get("trim"))}
                  for f in body.get("local_files") or []]
 
@@ -485,9 +514,20 @@ def combine():
             with _ClientSession(athlete_id, user) as client:
                 for activity in activities:
                     streams = client.get_streams(activity["id"])
-                    gpx_text = build_gpx_from_activity(activity, streams)
+                    # The recording device, kept as the GPX creator: already
+                    # known when the phone got it for the list (see
+                    # /activities/devices), otherwise read from the detail.
+                    if "device_name" in activity:
+                        device = activity["device_name"] or ""
+                    else:
+                        try:
+                            device = client.get_activity(activity["id"]).get("device_name") or ""
+                        except StravaAPIError:
+                            device = ""
+                    gpx_text = build_gpx_from_activity(activity, streams, creator=device)  # "" if unknown
                     if gpx_text is None:
                         continue  # no GPS data — skipped, same as on desktop
+                    originals.append(gpx_text)
                     files.append({"path": f"{activity['id']}.gpx",
                                   "content": _apply_trim(gpx_text, activity.get("trim"))})
     except ValueError:
@@ -509,11 +549,21 @@ def combine():
         # sent on its own (e.g. a local GPX to upload, or a copy of an
         # existing activity).
         try:
-            combined_text, skipped = prepare_single_gpx(files[0]["content"], include=include), []
+            combined_text, skipped = prepare_single_gpx(files[0]["content"], include=include, also_avoid=originals), []
         except ValueError:
             return jsonify({"error": "No GPS track found in this file."}), 400
     else:
-        combined_text, skipped = combine_gpx_files(files, include=include)
+        combined_text, skipped = combine_gpx_files(files, include=include, also_avoid=originals)
+
+    # The devices that recorded the sources, oldest source first: the
+    # combined file keeps the oldest one's creator (it is the base), and the
+    # review screen offers the others in a list. Sent as ASCII-only JSON so
+    # any name fits in an HTTP header.
+    devices = []
+    for f in files:
+        d = gpx_creator(f["content"])
+        if d and d not in devices:
+            devices.append(d)
 
     buffer = io.BytesIO(combined_text.encode("utf-8"))
     response = send_file(
@@ -522,6 +572,7 @@ def combine():
         download_name="combined.gpx",
         mimetype="application/gpx+xml",
     )
+    response.headers["X-Source-Devices"] = json.dumps(devices)
     if skipped:
         # Files with no usable <trkseg>, silently dropped by
         # combine_gpx_files — let the frontend know anyway.

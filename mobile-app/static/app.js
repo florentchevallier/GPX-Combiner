@@ -302,6 +302,7 @@ async function loadActivities() {
   }
   sortActivitiesNewestFirst();
   renderActivityList();
+  loadDevices();
 
   // Pro mode allows loading two extra pages (10 -> 20) — same idea as the
   // extra HR/cadence/power/temp fields it unlocks, for people who want to
@@ -323,13 +324,65 @@ async function loadActivities() {
   }
 }
 
+// The device a local GPX says recorded it (its creator attribute), or "".
+function localCreator(text) {
+  const m = /<gpx\b[^>]*?\bcreator\s*=\s*"([^"]*)"/i.exec(text || "");
+  if (!m) return "";
+  const el = document.createElement("textarea");
+  el.innerHTML = m[1]; // decodes &amp; etc.
+  return el.value.trim();
+}
+
+// The device of each Strava activity shown (watch, bike computer...) isn't
+// in Strava's activity list: it's fetched in the background once the list
+// is drawn (one Strava call per activity, on the server), then the list is
+// redrawn with it. Asked once per activity and remembered (a device never
+// changes), so an activity loaded again — e.g. after "Back to list" — gets
+// it straight away.
+const deviceCache = new Map();   // activity id -> device name ("" if unknown)
+const devicePending = new Set(); // ids being asked right now
+
+async function loadDevices() {
+  if (state.guestMode) return;
+  let filled = false;
+  for (const a of state.activities) {
+    if (!a._isLocal && !("device_name" in a) && deviceCache.has(String(a.id))) {
+      a.device_name = deviceCache.get(String(a.id));
+      filled = true;
+    }
+  }
+  if (filled) renderActivityList();
+  const ids = state.activities
+    .filter(a => !a._isLocal && !("device_name" in a) && !devicePending.has(String(a.id)))
+    .map(a => String(a.id));
+  if (ids.length === 0) return;
+  ids.forEach(id => devicePending.add(id));
+  try {
+    const res = await fetch(`/activities/devices?ids=${ids.join(",")}`);
+    if (!res.ok) throw new Error("devices not loaded");
+    const devices = await res.json();
+    for (const [id, d] of Object.entries(devices)) deviceCache.set(id, d);
+    for (const a of state.activities) {
+      const d = deviceCache.get(String(a.id));
+      if (!a._isLocal && d !== undefined) a.device_name = d;
+    }
+    renderActivityList();
+  } catch (e) {
+    // left without a device; asked again next time the list loads
+  } finally {
+    ids.forEach(id => devicePending.delete(id));
+  }
+}
+
 function activityItem(activity, isChecked) {
   const li = document.createElement("li");
   li.className = "activity-item";
-  const metaLine = activity._isLocal
+  const device = activity._isLocal ? localCreator(activity._localContent) : activity.device_name;
+  const metaLine = (activity._isLocal
     ? `Local GPX file · ${formatDate(activity.start_date_local)}`
     : `${escapeHtml(activity.type)} · ${formatDate(activity.start_date_local)} · ` +
-      `${formatDuration(activity.moving_time)} · ${formatDistance(activity.distance)}`;
+      `${formatDuration(activity.moving_time)} · ${formatDistance(activity.distance)}`) +
+    (device ? ` · ${escapeHtml(device)}` : "");
   const id = String(activity.id);
   const t = activity._trim;
   const trimLine = t
@@ -1411,6 +1464,7 @@ async function loadDay(day) {
     state.activities.push(...added);
     sortActivitiesNewestFirst();
     renderActivityList();
+    loadDevices();
     closeHomeMap();
     showDayNotice("");
     document.querySelector(`#extra-sections [data-section="${key}"]`)
@@ -1487,6 +1541,9 @@ document.getElementById("combine-btn").addEventListener("click", async () => {
     }
 
     state.combinedBlobText = await res.text();
+    let devices = [];
+    try { devices = JSON.parse(res.headers.get("X-Source-Devices") || "[]"); } catch (e) { /* none */ }
+    fillDeviceList(devices);
     openReviewScreen(selected);
   } finally {
     updateCombineButtonState();
@@ -1646,14 +1703,78 @@ function sanitizeFilename(name) {
   return cleaned || "combined-activity";
 }
 
-// Sets the <gpx creator="..."> attribute as the FIRST attribute right
-// after the tag name — matching the layout real Strava exports use
-// (<gpx creator="StravaGPX" version="1.1" ...>) — regardless of where an
-// existing creator attribute sat, since a combined file no longer
-// corresponds to any single recording device.
-function applyCreatorToGpx(gpxText) {
+// "Recorded with" on the review screen: the devices that recorded the
+// sources (oldest source first, sent by /combine; the first one is the
+// default, as the file already names it), then names typed before (kept in
+// this browser), then "Unknown" (empty creator: hides the device) and
+// "Other…" (free text). Strava only shows a device whose name it knows.
+const DEVICE_UNKNOWN = "__unknown__";
+const DEVICE_OTHER = "__other__";
+const SAVED_DEVICES_KEY = "gpxcombiner.devices";
+
+function savedDevices() {
+  try {
+    const list = JSON.parse(localStorage.getItem(SAVED_DEVICES_KEY) || "[]");
+    return Array.isArray(list) ? list.filter(d => typeof d === "string" && d) : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function rememberDevice(name) {
+  try {
+    const list = [name, ...savedDevices().filter(d => d !== name)].slice(0, 10);
+    localStorage.setItem(SAVED_DEVICES_KEY, JSON.stringify(list));
+  } catch (e) { /* storage unavailable: nothing remembered */ }
+}
+
+function fillDeviceList(devices) {
+  const select = document.getElementById("activity-device");
+  select.innerHTML = "";
+  const add = (value, label) => {
+    const opt = document.createElement("option");
+    opt.value = value;
+    opt.textContent = label;
+    select.appendChild(opt);
+  };
+  devices.forEach(d => add(d, d));
+  savedDevices().filter(d => !devices.includes(d)).forEach(d => add(d, d));
+  add(DEVICE_UNKNOWN, "Unknown (not shown)");
+  add(DEVICE_OTHER, "Other…");
+  select.value = devices.length ? devices[0] : DEVICE_UNKNOWN;
+  const other = document.getElementById("activity-device-other");
+  other.value = "";
+  other.classList.add("hidden");
+}
+
+document.getElementById("activity-device").addEventListener("change", (e) => {
+  const other = document.getElementById("activity-device-other");
+  other.classList.toggle("hidden", e.target.value !== DEVICE_OTHER);
+  if (e.target.value === DEVICE_OTHER) other.focus();
+});
+
+// The creator chosen above ("" for Unknown, or for "Other…" left empty).
+// A typed name is remembered for next time.
+function chosenCreator() {
+  const value = document.getElementById("activity-device").value;
+  if (value === DEVICE_UNKNOWN) return "";
+  if (value === DEVICE_OTHER) {
+    const typed = document.getElementById("activity-device-other").value.trim();
+    if (typed) rememberDevice(typed);
+    return typed;
+  }
+  return value;
+}
+
+// Sets the <gpx creator="..."> attribute (the recording device) as the
+// FIRST attribute right after the tag name — matching the layout real
+// Strava exports use (<gpx creator="StravaGPX" version="1.1" ...>) —
+// regardless of where an existing creator attribute sat. An empty creator
+// is allowed: it hides the device.
+function applyCreatorToGpx(gpxText, creator) {
+  const value = escapeXmlText(creator).replace(/"/g, "&quot;");
   const stripped = gpxText.replace(/\s+creator="[^"]*"/i, "");
-  return stripped.replace(/<gpx\b/i, `<gpx creator="GPX Combiner"`);
+  return stripped.replace(/<gpx\b/i, `<gpx creator="${value}"`);
 }
 
 const GPX_PROJECT_URL = "https://github.com/florentchevallier/GPX-Combiner";
@@ -1693,7 +1814,7 @@ function buildFinalGpx() {
   const sport = document.getElementById("activity-type").value;
   let gpxText = applySelectedSportToGpx(state.combinedBlobText, sport);
   gpxText = applyNameToGpx(gpxText, name);
-  gpxText = applyCreatorToGpx(gpxText);
+  gpxText = applyCreatorToGpx(gpxText, chosenCreator());
   gpxText = applyMetadataSignatureToGpx(gpxText, "Created with GPX Combiner");
   return { gpxText, name };
 }
