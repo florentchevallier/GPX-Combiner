@@ -59,6 +59,7 @@ from core.merge_core import (
 from core.gpx_core import (
     combine_gpx_files,
     extract_all_trksegs,
+    extract_first_trkseg,
     segments_overlap_seconds,
     prepare_single_gpx,
     gpx_creator,
@@ -77,7 +78,7 @@ OAUTH_REDIRECT_URI = f"{APP_BASE_URL}/oauth/callback"
 # a discreet build counter in the footer, incremented by one on every file
 # handed over, so it's obvious at a glance whether the phone is actually
 # running the latest deploy or an older cached one.
-BUILD_ID = "59"
+BUILD_ID = "60"
 
 app = Flask(__name__)
 app.secret_key = os.environ["FLASK_SECRET_KEY"]
@@ -531,6 +532,9 @@ def combine():
         originals = [f["content"] for f in body.get("local_files") or []]
         files = [{"path": f["name"], "content": _apply_trim(f["content"], f.get("trim"))}
                  for f in body.get("local_files") or []]
+        # What can't be used is left out, and said so: the review screen
+        # lists it, so a result is never shown as complete when it isn't.
+        left_out = []
 
         activities = body.get("activities") or []
         if activities:
@@ -550,8 +554,9 @@ def combine():
                             device = ""
                         _log_device(device)
                     gpx_text = build_gpx_from_activity(activity, streams, creator=device)  # "" if unknown
-                    if gpx_text is None:
-                        continue  # no GPS data — skipped, same as on desktop
+                    if gpx_text is None:  # no GPS data (e.g. an indoor session)
+                        left_out.append({"name": activity.get("name") or "An activity", "reason": "no GPS data"})
+                        continue
                     originals.append(gpx_text)
                     files.append({"path": f"{activity['id']}.gpx",
                                   "content": _apply_trim(gpx_text, activity.get("trim"))})
@@ -563,6 +568,9 @@ def combine():
     # for both sources and compared as real dates (local files don't all
     # write their times in the same format). A file whose time can't be
     # read goes last, in the order received.
+    for f in [f for f in files if extract_first_trkseg(f["content"]) is None]:
+        left_out.append({"name": f["path"], "reason": "no track"})
+        files.remove(f)
     far_future = datetime.max.replace(tzinfo=timezone.utc)
     files.sort(key=lambda f: parse_gpx_time(extract_sort_key(f["content"], "")) or far_future)
 
@@ -602,10 +610,10 @@ def combine():
         # Recordings of the same moment: the phone suggests merging instead.
         response.headers["X-Overlap-Seconds"] = str(
             segments_overlap_seconds(extract_all_trksegs(combined_text)))
-    if skipped:
-        # Files with no usable <trkseg>, silently dropped by
-        # combine_gpx_files — let the frontend know anyway.
-        response.headers["X-Skipped-Files"] = ",".join(skipped)
+    left_out += [{"name": p, "reason": "no track"} for p in skipped]  # none left by now
+    if left_out:
+        # ASCII-only JSON, so any name fits in an HTTP header
+        response.headers["X-Left-Out"] = json.dumps(left_out)
     return response
 
 

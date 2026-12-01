@@ -1649,10 +1649,14 @@ document.getElementById("combine-btn").addEventListener("click", async () => {
 
     state.combinedBlobText = await res.text();
     state.overlapSeconds = parseInt(res.headers.get("X-Overlap-Seconds") || "0", 10) || 0;
+    try { state.leftOut = JSON.parse(res.headers.get("X-Left-Out") || "[]"); } catch (e) { state.leftOut = []; }
     let devices = [];
     try { devices = JSON.parse(res.headers.get("X-Source-Devices") || "[]"); } catch (e) { /* none */ }
     fillDeviceList(devices);
     openReviewScreen(selected);
+  } catch (e) {
+    showHomeError(selected.length === 1 ? "Preparing the file failed (connection problem?)."
+                                        : "Combining failed (connection problem?).");
   } finally {
     updateCombineButtonState();
   }
@@ -1664,6 +1668,17 @@ document.getElementById("combine-btn").addEventListener("click", async () => {
 
 // Combined recordings that cover the same moment (more than a minute):
 // probably two recordings of the same ride, a case for merging instead.
+// Sources that couldn't be used (an activity with no GPS data, a file with
+// no track): listed, so the result isn't taken for complete.
+function renderLeftOutWarning() {
+  const el = document.getElementById("review-left-out");
+  const items = state.leftOut || [];
+  el.classList.toggle("hidden", items.length === 0);
+  el.textContent = items.length
+    ? "⚠️ Left out: " + items.map(i => `"${i.name}" (${i.reason})`).join(", ") + "."
+    : "";
+}
+
 function renderOverlapWarning() {
   const el = document.getElementById("review-overlap");
   const s = state.overlapSeconds || 0;
@@ -1677,6 +1692,7 @@ function renderOverlapWarning() {
 function openReviewScreen(selectedActivities) {
   closeHomeMap();
   renderDataKeep();
+  renderLeftOutWarning();
   renderOverlapWarning();
   closeReviewMap(); // fresh combine result — any previous preview is stale
 
@@ -2651,6 +2667,7 @@ document.getElementById("merge-apply-btn").addEventListener("click", async () =>
     }
     state.combinedBlobText = await res.text();
     state.overlapSeconds = 0;
+    state.leftOut = [];
     let devices = [];
     try { devices = JSON.parse(res.headers.get("X-Source-Devices") || "[]"); } catch (e) { /* none */ }
     fillDeviceList(devices);
