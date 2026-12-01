@@ -72,7 +72,7 @@ OAUTH_REDIRECT_URI = f"{APP_BASE_URL}/oauth/callback"
 # a discreet build counter in the footer, incremented by one on every file
 # handed over, so it's obvious at a glance whether the phone is actually
 # running the latest deploy or an older cached one.
-BUILD_ID = "43"
+BUILD_ID = "44"
 
 app = Flask(__name__)
 app.secret_key = os.environ["FLASK_SECRET_KEY"]
@@ -404,6 +404,20 @@ def list_activities():
     return jsonify(activities)
 
 
+# Device names already written to the log since this server started.
+_devices_logged = set()
+
+
+def _log_device(name):
+    """Writes "device seen: <name>" to the server log (Render's logs) the
+    first time a device name shows up since the server started — only the
+    name, nothing about the user. Read from time to time to grow
+    static/known_devices.json, the suggestions offered in "Recorded with"."""
+    if name and name not in _devices_logged:
+        _devices_logged.add(name)
+        print(f"device seen: {name}", flush=True)
+
+
 # Ids per /activities/devices request: one Strava call each (Strava's
 # default read limit is 100 calls per 15 minutes for the whole app).
 MAX_DEVICE_IDS = 20
@@ -424,6 +438,7 @@ def activity_devices():
         for aid in ids:
             try:
                 devices[str(aid)] = client.get_activity(aid).get("device_name") or ""
+                _log_device(devices[str(aid)])
             except StravaAPIError:
                 pass
     return jsonify(devices)
@@ -524,6 +539,7 @@ def combine():
                             device = client.get_activity(activity["id"]).get("device_name") or ""
                         except StravaAPIError:
                             device = ""
+                        _log_device(device)
                     gpx_text = build_gpx_from_activity(activity, streams, creator=device)  # "" if unknown
                     if gpx_text is None:
                         continue  # no GPS data — skipped, same as on desktop

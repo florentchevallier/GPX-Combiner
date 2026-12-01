@@ -72,7 +72,7 @@ The mobile app is the quickest way in: nothing to install or set up, and it work
 - **Review, then send**: edit the name (the source names joined by " + ") and the sport, then upload to Strava, download the GPX to your phone, or both. A successful upload shows in place, with a link to the new activity.
 - **No duplicate error**: the combined file starts one second before its first source, so Strava accepts it even while the originals still exist. Delete them afterwards with the direct links on the review screen — the app never deletes anything for you. Strava keeps deleted activities recoverable for 30 days (the review screen links to its "Recently deleted" page, which is desktop-only: a copy button lets you open it on a computer).
 - **Continue without Strava**: no account needed to combine and download local GPX files.
-- The combined GPX gets its own `<name>`, a `creator="GPX Combiner"` attribute and a link/description signature in `<metadata>`, the same conventions as the desktop app and the QGIS plugin.
+- The combined GPX gets its own `<name>` and a link/description signature in `<metadata>`. Its `creator` names the device that recorded it (the oldest source's by default; "Recorded with" lets you pick another, type one, or leave it empty), and its start is moved back to a second none of its sources started on, so Strava doesn't flag it as a duplicate.
 
 ### Good to know
 
@@ -207,6 +207,7 @@ None of the three tools has analytics, ads or tracking of any kind.
 - Logging in with Strava gives the app's server a token to read your activities and upload new ones on your behalf. It is stored on that server (one per Strava account), used only to call Strava for you, and erased whenever the free host restarts — you then simply log in again.
 - Your activities and GPX files go through the server only to be combined; nothing is kept once the result is sent back to your phone or to Strava.
 - Map tiles come from OpenStreetMap, and the map library from unpkg.com, loaded directly by your browser.
+- The server's log records the names of the recording devices it comes across (e.g. "Wahoo ELEMNT BOLT"), with nothing that identifies who uses them, to offer device names as suggestions in the app.
 - You can remove the app's access to your Strava account at any time with **Disconnect from Strava** in the app, which also erases your token from the server, or from **Settings → My Apps** on the Strava website.
 
 **Desktop app and QGIS plugin**

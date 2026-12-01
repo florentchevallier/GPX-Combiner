@@ -166,8 +166,21 @@ function formatDuration(seconds) {
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);
   const s = Math.floor(seconds % 60);
+  // "21 min", "2h05": never "21:30", which reads like a time of day.
   if (h > 0) return `${h}h${String(m).padStart(2, "0")}`;
-  return `${m}:${String(s).padStart(2, "0")}`;
+  if (m > 0) return `${m} min`;
+  return `${s} s`;
+}
+
+// The start time shown next to the date: for a Strava activity, its own
+// local time (start_date_local is the local clock time, written with a "Z"
+// that doesn't mean UTC); for a local file, its UTC time shown in the
+// phone's time zone.
+function formatStartTime(activity) {
+  const iso = activity.start_date_local || "";
+  if (!activity._isLocal) return iso.slice(11, 16);
+  const d = new Date(iso);
+  return isNaN(d) ? "" : d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 }
 
 // A time of day from a timestamp in ms (shown in the phone's own time
@@ -367,6 +380,7 @@ async function loadDevices() {
       if (!a._isLocal && d !== undefined) a.device_name = d;
     }
     renderActivityList();
+    rememberDevicesOfList();
   } catch (e) {
     // left without a device; asked again next time the list loads
   } finally {
@@ -378,9 +392,11 @@ function activityItem(activity, isChecked) {
   const li = document.createElement("li");
   li.className = "activity-item";
   const device = activity._isLocal ? localCreator(activity._localContent) : activity.device_name;
+  const start = formatStartTime(activity);
+  const when = formatDate(activity.start_date_local) + (start ? `, ${start}` : "");
   const metaLine = (activity._isLocal
-    ? `Local GPX file · ${formatDate(activity.start_date_local)}`
-    : `${escapeHtml(activity.type)} · ${formatDate(activity.start_date_local)} · ` +
+    ? `Local GPX file · ${when}`
+    : `${escapeHtml(activity.type)} · ${when} · ` +
       `${formatDuration(activity.moving_time)} · ${formatDistance(activity.distance)}`) +
     (device ? ` · ${escapeHtml(device)}` : "");
   const id = String(activity.id);
@@ -796,6 +812,7 @@ document.getElementById("local-file-input").addEventListener("change", async (e)
   }
   sortActivitiesNewestFirst();
   renderActivityList();
+  rememberDevicesOfList();
   closeHomeMap(); // selection just changed — any preview open is now stale
 });
 
@@ -1705,9 +1722,11 @@ function sanitizeFilename(name) {
 
 // "Recorded with" on the review screen: the devices that recorded the
 // sources (oldest source first, sent by /combine; the first one is the
-// default, as the file already names it), then names typed before (kept in
-// this browser), then "Unknown" (empty creator: hides the device) and
-// "Other…" (free text). Strava only shows a device whose name it knows.
+// default, as the file already names it), then the user's own devices —
+// every device seen in their list (Strava activities, local files) and every
+// name they typed, kept in this browser — then "Unknown" (empty creator:
+// hides the device) and "Other…" (free text, with suggestions from
+// known_devices.json). Strava only shows a device whose name it knows.
 const DEVICE_UNKNOWN = "__unknown__";
 const DEVICE_OTHER = "__other__";
 const SAVED_DEVICES_KEY = "gpxcombiner.devices";
@@ -1721,9 +1740,12 @@ function savedDevices() {
   }
 }
 
+// "StravaGPX" is what Strava writes in its own GPX exports, whatever the
+// device: offered when a source says so, but not remembered as a device.
 function rememberDevice(name) {
+  if (!name || name === "StravaGPX") return;
   try {
-    const list = [name, ...savedDevices().filter(d => d !== name)].slice(0, 10);
+    const list = [name, ...savedDevices().filter(d => d !== name)].slice(0, 20);
     localStorage.setItem(SAVED_DEVICES_KEY, JSON.stringify(list));
   } catch (e) { /* storage unavailable: nothing remembered */ }
 }
@@ -1747,10 +1769,48 @@ function fillDeviceList(devices) {
   other.classList.add("hidden");
 }
 
+// Suggestions while typing in "Other…": names Strava is known to show for
+// a GPX first (static/known_devices.json), then names typed before, then
+// the other known names. Loaded once; without it, typed names only.
+let knownDevices = null;
+
+async function fillDeviceSuggestions() {
+  if (knownDevices === null) {
+    try {
+      const res = await fetch("/static/known_devices.json");
+      knownDevices = res.ok ? ((await res.json()).devices || []) : [];
+    } catch (e) {
+      knownDevices = [];
+    }
+  }
+  const names = [];
+  const push = (n) => { if (n && !names.includes(n)) names.push(n); };
+  knownDevices.filter(d => d.shown_from_gpx).forEach(d => push(d.name));
+  savedDevices().forEach(push);
+  knownDevices.forEach(d => push(d.name));
+  const list = document.getElementById("device-suggestions");
+  list.innerHTML = "";
+  for (const n of names) {
+    const opt = document.createElement("option");
+    opt.value = n;
+    list.appendChild(opt);
+  }
+}
+
+// Remembers the devices of everything in the list (only the ones known).
+function rememberDevicesOfList() {
+  for (const a of state.activities) {
+    rememberDevice(a._isLocal ? localCreator(a._localContent) : a.device_name);
+  }
+}
+
 document.getElementById("activity-device").addEventListener("change", (e) => {
   const other = document.getElementById("activity-device-other");
   other.classList.toggle("hidden", e.target.value !== DEVICE_OTHER);
-  if (e.target.value === DEVICE_OTHER) other.focus();
+  if (e.target.value === DEVICE_OTHER) {
+    fillDeviceSuggestions();
+    other.focus();
+  }
 });
 
 // The creator chosen above ("" for Unknown, or for "Other…" left empty).

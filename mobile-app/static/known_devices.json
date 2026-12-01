@@ -1,0 +1,165 @@
+{
+  "_comment": "Device names offered as suggestions in \"Recorded with\" > \"Other…\". Names come from Strava (shown on activities, or device_name in the server logs: \"device seen: ...\"). shown_from_gpx: true once checked that Strava also shows the device for a GPX upload whose creator is that exact name (offered first).",
+  "devices": [
+    {
+      "name": "Garmin Forerunner 935",
+      "shown_from_gpx": true
+    },
+    {
+      "name": "Garmin Forerunner 945 LTE",
+      "shown_from_gpx": true
+    },
+    {
+      "name": "Wahoo ELEMNT BOLT",
+      "shown_from_gpx": true
+    },
+    {
+      "name": "Wahoo ELEMNT ROAM",
+      "shown_from_gpx": true
+    },
+    {
+      "name": "Apple Health",
+      "shown_from_gpx": false
+    },
+    {
+      "name": "Apple Watch Series 11",
+      "shown_from_gpx": false
+    },
+    {
+      "name": "Bryton Rider S810",
+      "shown_from_gpx": false
+    },
+    {
+      "name": "COROS PACE 3",
+      "shown_from_gpx": false
+    },
+    {
+      "name": "COROS PACE 4",
+      "shown_from_gpx": false
+    },
+    {
+      "name": "Garmin CIRQA Smart Band",
+      "shown_from_gpx": false
+    },
+    {
+      "name": "Garmin Edge 1030 Plus",
+      "shown_from_gpx": false
+    },
+    {
+      "name": "Garmin Edge 1040",
+      "shown_from_gpx": false
+    },
+    {
+      "name": "Garmin Edge 1050",
+      "shown_from_gpx": false
+    },
+    {
+      "name": "Garmin Edge 530",
+      "shown_from_gpx": false
+    },
+    {
+      "name": "Garmin Edge 540",
+      "shown_from_gpx": false
+    },
+    {
+      "name": "Garmin Edge 850",
+      "shown_from_gpx": false
+    },
+    {
+      "name": "Garmin Forerunner 165",
+      "shown_from_gpx": false
+    },
+    {
+      "name": "Garmin Forerunner 235",
+      "shown_from_gpx": false
+    },
+    {
+      "name": "Garmin Forerunner 245",
+      "shown_from_gpx": false
+    },
+    {
+      "name": "Garmin Forerunner 255",
+      "shown_from_gpx": false
+    },
+    {
+      "name": "Garmin Forerunner 265",
+      "shown_from_gpx": false
+    },
+    {
+      "name": "Garmin Forerunner 55",
+      "shown_from_gpx": false
+    },
+    {
+      "name": "Garmin Forerunner 645",
+      "shown_from_gpx": false
+    },
+    {
+      "name": "Garmin Forerunner 955",
+      "shown_from_gpx": false
+    },
+    {
+      "name": "Garmin Forerunner 965",
+      "shown_from_gpx": false
+    },
+    {
+      "name": "Garmin Forerunner 970",
+      "shown_from_gpx": false
+    },
+    {
+      "name": "Garmin fēnix 5",
+      "shown_from_gpx": false
+    },
+    {
+      "name": "Garmin fēnix 6 Pro",
+      "shown_from_gpx": false
+    },
+    {
+      "name": "Garmin fēnix 6X",
+      "shown_from_gpx": false
+    },
+    {
+      "name": "Garmin fēnix 7 Pro (47mm)",
+      "shown_from_gpx": false
+    },
+    {
+      "name": "Garmin fēnix 7s",
+      "shown_from_gpx": false
+    },
+    {
+      "name": "Garmin fēnix 7S Pro",
+      "shown_from_gpx": false
+    },
+    {
+      "name": "Garmin fēnix 8",
+      "shown_from_gpx": false
+    },
+    {
+      "name": "Garmin fēnix 9 Pro",
+      "shown_from_gpx": false
+    },
+    {
+      "name": "Garmin Venu SQ",
+      "shown_from_gpx": false
+    },
+    {
+      "name": "Garmin vívoactive 5",
+      "shown_from_gpx": false
+    },
+    {
+      "name": "Hammerhead Karoo",
+      "shown_from_gpx": false
+    },
+    {
+      "name": "MyWhoosh",
+      "shown_from_gpx": false
+    },
+    {
+      "name": "Wahoo ELEMNT ROAM 3",
+      "shown_from_gpx": false
+    },
+    {
+      "name": "Zwift",
+      "shown_from_gpx": false
+    }
+  ]
+}
