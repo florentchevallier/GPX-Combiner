@@ -78,7 +78,7 @@ OAUTH_REDIRECT_URI = f"{APP_BASE_URL}/oauth/callback"
 # a discreet build counter in the footer, incremented by one on every file
 # handed over, so it's obvious at a glance whether the phone is actually
 # running the latest deploy or an older cached one.
-BUILD_ID = "63"
+BUILD_ID = "64"
 
 app = Flask(__name__)
 app.secret_key = os.environ["FLASK_SECRET_KEY"]
@@ -418,14 +418,18 @@ def list_activities():
 _devices_logged = set()
 
 
-def _log_device(name):
+def _log_device(name, source=""):
     """Writes "device seen: <name>" to the server log (Render's logs) the
     first time a device name shows up since the server started — only the
     name, nothing about the user. Read from time to time to grow
-    static/known_devices.json, the suggestions offered in "Recorded with"."""
-    if name and name not in _devices_logged:
-        _devices_logged.add(name)
-        print(f"device seen: {name}", flush=True)
+    static/known_devices.json, the suggestions offered in "Recorded with".
+    source="FIT": a name read from a FIT file by our own fit_device_name()
+    rather than given by Strava — logged apart ("device seen (FIT): ..."),
+    to spot devices it names badly (e.g. a raw product code)."""
+    label = f"device seen ({source})" if source else "device seen"
+    if name and (label, name) not in _devices_logged:
+        _devices_logged.add((label, name))
+        print(f"{label}: {name}", flush=True)
 
 
 # Ids per /activities/devices request: one Strava call each (Strava's
@@ -641,6 +645,7 @@ def fit_to_gpx_route():
         data = _request_bytes()
         name = request.args.get("name", "Activity")
         gpx = fit_to_gpx(data, name=name, known_devices=_known_devices())
+        _log_device(gpx_creator(gpx), source="FIT")
     except ValueError:
         return jsonify({"error": "This FIT file couldn't be read as an activity with GPS positions."}), 400
     return app.response_class(gpx, mimetype="application/gpx+xml")

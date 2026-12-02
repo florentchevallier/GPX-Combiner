@@ -211,7 +211,7 @@ None of the three tools has analytics, ads or tracking of any kind.
 - Logging in with Strava gives the app's server a token to read your activities and upload new ones on your behalf. It is stored on that server (one per Strava account), used only to call Strava for you, and erased whenever the free host restarts — you then simply log in again.
 - Your activities and GPX/FIT files go through the server only to be combined or merged; nothing is kept once the result is sent back to your phone or to Strava. While you choose the settings of a merge, the two recordings stay in the server's memory, for 30 minutes at most.
 - Map tiles come from OpenStreetMap, and the map library from unpkg.com, loaded directly by your browser.
-- The server's log records the names of the recording devices it comes across (e.g. "Wahoo ELEMNT BOLT"), with nothing that identifies who uses them, to offer device names as suggestions in the app.
+- The server's log records the names of the recording devices it comes across, in Strava activities and FIT files (e.g. "Wahoo ELEMNT BOLT"), with nothing that identifies who uses them, to offer device names as suggestions in the app.
 - You can remove the app's access to your Strava account at any time with **Disconnect from Strava** in the app, which also erases your token from the server, or from **Settings → My Apps** on the Strava website.
 
 **Desktop app and QGIS plugin**
