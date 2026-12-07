@@ -1913,7 +1913,8 @@ const SAVED_DEVICES_KEY = "gpxcombiner.devices";
 function savedDevices() {
   try {
     const list = JSON.parse(localStorage.getItem(SAVED_DEVICES_KEY) || "[]");
-    return Array.isArray(list) ? list.filter(d => typeof d === "string" && d) : [];
+    // isSoftware also clears names remembered before they were recognised
+    return Array.isArray(list) ? list.filter(d => typeof d === "string" && d && !isSoftware(d)) : [];
   } catch (e) {
     return [];
   }
@@ -1921,12 +1922,19 @@ function savedDevices() {
 
 // Software, not devices: "StravaGPX" is what Strava writes in its own GPX
 // exports, whatever the device; "Sauce for Strava™" (browser extension)
-// in the files it rebuilds from an activity. Offered when a source says
-// so, but not remembered as one of the user's devices.
-const SOFTWARE_CREATORS = ["StravaGPX", "Sauce for Strava™"];
+// in the files it rebuilds from an activity; "GPX Combiner" in what it
+// uploaded before build 41; a web address, e.g. "https://www.komoot.de" in
+// Komoot's GPX files. Strava gives such a name as the activity's device.
+// Offered when a source says so, but not remembered as one of the user's
+// devices.
+const SOFTWARE_CREATORS = ["StravaGPX", "Sauce for Strava™", "GPX Combiner"];
+
+function isSoftware(name) {
+  return SOFTWARE_CREATORS.includes(name) || /^https?:\/\//i.test(name);
+}
 
 function rememberDevice(name) {
-  if (!name || SOFTWARE_CREATORS.includes(name)) return;
+  if (!name || isSoftware(name)) return;
   try {
     const list = [name, ...savedDevices().filter(d => d !== name)].slice(0, 20);
     localStorage.setItem(SAVED_DEVICES_KEY, JSON.stringify(list));
