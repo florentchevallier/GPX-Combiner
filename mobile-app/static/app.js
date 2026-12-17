@@ -517,8 +517,21 @@ function updateCombineButtonState() {
   const selected = getSelectedActivities();
   combineBtn.disabled = selected.length < 1;
   combineBtn.textContent = combineButtonLabel(selected);
-  // Merging takes exactly 2 recordings of one ride.
-  document.getElementById("merge-btn").disabled = selected.length !== 2;
+  document.getElementById("merge-btn").disabled = !canMerge(selected);
+}
+
+// Merging takes 2 recordings of one ride — or more, from exactly 2 known
+// devices (e.g. 2 watch activities + 1 bike computer recording): the server
+// combines those of one device first.
+function itemDevice(a) {
+  return a._isLocal ? localCreator(a._localContent) : (a.device_name || "");
+}
+
+function canMerge(selected) {
+  if (selected.length === 2) return true;
+  if (selected.length < 2) return false;
+  const devices = selected.map(itemDevice);
+  return !devices.includes("") && new Set(devices).size === 2;
 }
 
 function showHomeError(msg) {
@@ -2504,7 +2517,8 @@ function renderMerge() {
   p.sources.forEach((s, i) => {
     const li = document.createElement("li");
     li.innerHTML = `<span class="dev-icon">${deviceIcon(m.devices[i])}</span>` +
-      `<span class="src-text"><strong>${escapeHtml(m.devices[i] || "Unknown device")}</strong>` +
+      `<span class="src-text"><strong>${escapeHtml(m.devices[i] || "Unknown device")}` +
+      ((m.counts || [])[i] > 1 ? ` · ${m.counts[i]} activities` : "") + `</strong>` +
       `<span class="src-meta">🏷️ ${escapeHtml(m.names[i] || "")}</span>` +
       `<span class="src-meta">⏱️ ${clockOf(s.start)} → ${clockOf(s.end)}` +
       (m.shift.seconds && m.shift.source === i ? ` (times shifted ${fmtShift(m.shift.seconds)})` : "") + `</span></span>`;
@@ -2696,7 +2710,7 @@ async function refreshMergePreview() {
 document.getElementById("merge-btn").addEventListener("click", async () => {
   clearHomeError();
   const selected = getSelectedActivities();
-  if (selected.length !== 2) return;
+  if (!canMerge(selected)) return;
   const btn = document.getElementById("merge-btn");
   btn.disabled = true;
   btn.textContent = "Preparing…";
@@ -2709,7 +2723,7 @@ document.getElementById("merge-btn").addEventListener("click", async () => {
     }
     // Base by default: the one chosen last time for these two devices,
     // otherwise the one that started first.
-    state.merge = { token: data.token, devices: data.devices, names: data.names,
+    state.merge = { token: data.token, devices: data.devices, names: data.names, counts: data.counts || [1, 1],
                     preview: data.preview, selected, base: 0, complete: true, data: {}, graphOpen: new Set(),
                     offset: data.preview.time_offset || 0, shift: { source: 1, seconds: 0 } };
     loadMergeSettings(state.merge);

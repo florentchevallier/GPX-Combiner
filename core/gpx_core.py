@@ -184,7 +184,7 @@ def strip_extension_fields(content, include):
     return content
 
 
-def combine_gpx_files(files, include=None, also_avoid=()):
+def combine_gpx_files(files, include=None, also_avoid=(), free_start=True):
     """
     Combine GPX files chronologically into one, the same way the desktop
     app does: the first (oldest) file is the base, and the <trkseg> blocks
@@ -243,7 +243,8 @@ def combine_gpx_files(files, include=None, also_avoid=()):
     ordered = [seg for _, _, seg in sorted(keyed)]
 
     combined = base_rest[:insert_pos] + "\n".join(ordered) + base_rest[insert_pos:]
-    combined = shift_to_free_start(combined, [f["content"] for f in files] + list(also_avoid))
+    if free_start:  # False: an intermediate step (merging groups), times untouched
+        combined = shift_to_free_start(combined, [f["content"] for f in files] + list(also_avoid))
     return combined, skipped
 
 

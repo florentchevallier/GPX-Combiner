@@ -78,7 +78,7 @@ OAUTH_REDIRECT_URI = f"{APP_BASE_URL}/oauth/callback"
 # a discreet build counter in the footer, incremented by one on every file
 # handed over, so it's obvious at a glance whether the phone is actually
 # running the latest deploy or an older cached one.
-BUILD_ID = "66"
+BUILD_ID = "67"
 
 app = Flask(__name__)
 app.secret_key = os.environ["FLASK_SECRET_KEY"]
@@ -687,7 +687,8 @@ def _merge_cache_get(token):
 @app.route("/merge/prepare", methods=["POST"])
 def merge_prepare():
     """Prepares merging two recordings of the same ride. Body (JSON, may be
-    gzipped), like /combine but exactly two items in total:
+    gzipped), like /combine: two items, or more from exactly two devices
+    (those of one device are combined first; "counts" says how many):
         {"activities": [...], "local_files": [...]}  (each with an optional "trim")
     Returns {"token", "devices", "names", "preview"}: the preview with the
     default rules (see core/merge_core.py). The two sources, oldest first,
@@ -722,11 +723,33 @@ def merge_prepare():
                     items.append({"content": _apply_trim(gpx_text, activity.get("trim")), "name": activity.get("name", "")})
     except ValueError:
         return jsonify({"error": "A trimmed part no longer fits its track. Open the trim screen again and re-apply."}), 400
-    if len(items) != 2:
-        return jsonify({"error": "Tick exactly 2 recordings of the same ride."}), 400
-
     far_future = datetime.max.replace(tzinfo=timezone.utc)
-    items.sort(key=lambda f: parse_gpx_time(extract_sort_key(f["content"], "")) or far_future)
+    start_of = lambda f: parse_gpx_time(extract_sort_key(f["content"], "")) or far_future
+    if len(items) > 2:
+        # The same ride recorded by 2 devices, one of which made several
+        # activities (e.g. 2 watch activities + 1 bike computer): those of
+        # each device are combined first, then merged like 2 recordings.
+        groups = {}
+        for f in sorted(items, key=start_of):
+            groups.setdefault(gpx_creator(f["content"]), []).append(f)
+        if "" in groups or len(groups) != 2:
+            return jsonify({"error": "To merge more than 2 activities, they must come from exactly 2 known devices "
+                                     "(e.g. 2 watch activities + 1 bike computer recording)."}), 400
+        items = []
+        for device, group in groups.items():
+            if len(group) == 1:
+                items.append(group[0])
+                continue
+            combined, _ = combine_gpx_files([{"path": f["name"], "content": f["content"]} for f in group],
+                                            free_start=False)
+            if segments_overlap_seconds(extract_all_trksegs(combined)) > 60:
+                return jsonify({"error": f"Some activities of {device} overlap in time: they can't be one recording."}), 400
+            items.append({"content": combined, "name": " + ".join(f["name"] for f in group), "count": len(group)})
+    if len(items) != 2:
+        return jsonify({"error": "Tick 2 recordings of the same ride (or several from one device and the other's)."}), 400
+
+    items.sort(key=start_of)
+    counts = [f.get("count", 1) for f in items]
     contents = [f["content"] for f in items]
     try:
         _, preview = merge_recordings(contents, detect=True)
@@ -735,7 +758,7 @@ def merge_prepare():
     token = _merge_cache_put({"contents": contents, "originals": originals,
                               "athlete_id": session.get("athlete_id")})
     return jsonify({"token": token, "devices": [gpx_creator(c) for c in contents],
-                    "names": [f["name"] for f in items], "preview": preview})
+                    "names": [f["name"] for f in items], "counts": counts, "preview": preview})
 
 
 def _merge_shift(shift):
